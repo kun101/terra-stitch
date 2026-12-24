@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { searchCatalog } from '../lib/fuzzy.js';
 
@@ -27,34 +28,42 @@ export default function Shop() {
     }
   }, [params]);
 
-  const { rows, suggestion } = searchCatalog(catalog, query);
+  const deferredQuery = useDeferredValue(query);
+  const { rows, suggestion } = useMemo(() => searchCatalog(catalog, deferredQuery), [catalog, deferredQuery]);
 
-  let visible = category === 'all' ? rows : rows.filter((product) => product.category === category);
+  const visible = useMemo(() => {
+    const filtered = category === 'all' ? rows : rows.filter((product) => product.category === category);
 
-  if (sort === 'price-asc') {
-    visible = visible.slice().sort((a, b) => a.price - b.price || a.slug.localeCompare(b.slug));
-  } else if (sort === 'price-desc') {
-    visible = visible.slice().sort((a, b) => b.price - a.price || a.slug.localeCompare(b.slug));
-  } else if (sort === 'rating') {
-    visible = visible.slice().sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
-  } else {
-    visible = visible.slice().sort(
+    if (sort === 'price-asc') {
+      return filtered.slice().sort((a, b) => a.price - b.price || a.slug.localeCompare(b.slug));
+    }
+    if (sort === 'price-desc') {
+      return filtered.slice().sort((a, b) => b.price - a.price || a.slug.localeCompare(b.slug));
+    }
+    if (sort === 'rating') {
+      return filtered.slice().sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+    }
+    return filtered.slice().sort(
       (a, b) =>
         (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
         (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
         a.slug.localeCompare(b.slug),
     );
-  }
+  }, [rows, category, sort]);
 
   const activeLabel = CATEGORY_FILTERS.find((filter) => filter.id === category)?.label || 'All pieces';
 
   return (
     <div className="shop-page">
       <section className="collection-banner">
-        <img
+        <ResponsiveImage
           className="collection-banner-image"
           src={config?.collectionImage || '/images/collection-header.png'}
           alt="Four stoneware vessels arranged on a studio plinth"
+          width={1400}
+          height={1400}
+          sizes="100vw"
+          fetchPriority="high"
         />
         <div className="collection-banner-scrim" aria-hidden="true" />
         <div className="collection-banner-copy">

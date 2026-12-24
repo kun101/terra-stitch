@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chart from 'chart.js/auto';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
@@ -12,72 +13,52 @@ const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'long',
   day: 'numeric',
   year: 'numeric',
-  timeZone: 'UTC',
 });
 
-const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en-US', {
+  numeric: 'always',
+});
 
-function parseDateParts(dateStr) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr));
+const MS_PER_DAY = 86_400_000;
+
+function parseLocalDate(dateString) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ''));
   if (match) {
-    return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   }
-  const fallback = new Date(dateStr);
-  return {
-    year: fallback.getUTCFullYear(),
-    month: fallback.getUTCMonth() + 1,
-    day: fallback.getUTCDate(),
-  };
+  return new Date(dateString);
 }
 
-function formatReviewDate(dateStr) {
-  const { year, month, day } = parseDateParts(dateStr);
-  return REVIEW_DATE_FORMATTER.format(new Date(Date.UTC(year, month - 1, day)));
-}
-
-function daysBetween(dateStr, now) {
-  const { year, month, day } = parseDateParts(dateStr);
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const reviewUtc = Date.UTC(year, month - 1, day);
-  return Math.trunc((todayUtc - reviewUtc) / 86_400_000);
-}
-
-function formatRelativeAge(dateStr, now) {
-  const { year, month, day } = parseDateParts(dateStr);
-  const reviewDate = new Date(year, month - 1, day);
+function formatRelativeAge(reviewDate, now) {
   const diffMs = now.getTime() - reviewDate.getTime();
-  const sign = diffMs >= 0 ? -1 : 1;
   const absMs = Math.abs(diffMs);
-  const seconds = Math.round(absMs / 1000);
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.round(minutes / 60);
-  const days = Math.round(absMs / 86_400_000);
-  const absMonths = Math.abs(
-    Math.round(
-      (now.getFullYear() - reviewDate.getFullYear()) * 12 +
-        (now.getMonth() - reviewDate.getMonth()) +
-        (now.getDate() - reviewDate.getDate()) / 30,
-    ),
-  );
-  const years = Math.round(days / 365);
+  const sign = diffMs >= 0 ? -1 : 1;
 
-  if (seconds < 45) return sign < 0 ? 'a few seconds ago' : 'in a few seconds';
-  if (seconds < 90) return sign < 0 ? 'a minute ago' : 'in a minute';
+  const seconds = Math.round(absMs / 1000);
+  if (seconds < 45) return RELATIVE_TIME_FORMATTER.format(sign * seconds, 'second');
+
+  const minutes = Math.round(seconds / 60);
   if (minutes < 45) return RELATIVE_TIME_FORMATTER.format(sign * minutes, 'minute');
-  if (minutes < 90) return sign < 0 ? 'an hour ago' : 'in an hour';
+
+  const hours = Math.round(minutes / 60);
   if (hours < 22) return RELATIVE_TIME_FORMATTER.format(sign * hours, 'hour');
-  if (hours < 36) return sign < 0 ? 'a day ago' : 'in a day';
-  if (days < 26) return RELATIVE_TIME_FORMATTER.format(sign * days, 'day');
-  if (days < 45) return sign < 0 ? 'a month ago' : 'in a month';
-  if (absMonths < 11) {
-    return absMonths <= 1
-      ? sign < 0
-        ? 'a month ago'
-        : 'in a month'
-      : RELATIVE_TIME_FORMATTER.format(sign * absMonths, 'month');
+
+  const days = Math.round(absMs / MS_PER_DAY);
+  if (days < 26) return RELATIVE_TIME_FORMATTER.format(sign * Math.max(1, days), 'day');
+
+  if (days < 320) {
+    const months = Math.max(1, Math.round(days / 30));
+    return RELATIVE_TIME_FORMATTER.format(sign * months, 'month');
   }
-  if (years <= 1) return sign < 0 ? 'a year ago' : 'in a year';
+
+  const years = Math.max(1, Math.round(days / 365));
   return RELATIVE_TIME_FORMATTER.format(sign * years, 'year');
+}
+
+function computeDaysOwned(reviewDate, now) {
+  const nowUtcDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const reviewUtcDay = Date.UTC(reviewDate.getFullYear(), reviewDate.getMonth(), reviewDate.getDate());
+  return Math.floor((nowUtcDay - reviewUtcDay) / MS_PER_DAY);
 }
 
 export default function Product() {
@@ -124,6 +105,11 @@ export default function Product() {
     const labels = history.map((point) => point.label);
     const prices = history.map((point) => point.price);
     const demand = history.map((point) => point.demand);
+
+    if (chartRef.current && chartRef.current.canvas !== canvasRef.current) {
+      chartRef.current.destroy();
+      chartRef.current = null;
+    }
 
     if (!chartRef.current) {
       chartRef.current = new Chart(canvasRef.current, {
@@ -187,7 +173,7 @@ export default function Product() {
       chartRef.current.update();
     }
     return undefined;
-  });
+  }, [detail]);
 
   useEffect(
     () => () => {
@@ -199,25 +185,38 @@ export default function Product() {
     [],
   );
 
-  useEffect(() => {
-    if (!showAllReviews) return;
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      void node.offsetHeight;
+  const reviewRows = useMemo(() => {
+    const reviews = detail?.reviews;
+    if (!reviews?.length) return [];
+    const now = new Date();
+    return reviews.map((review) => {
+      const reviewDate = parseLocalDate(review.date);
+      return {
+        ...review,
+        formattedDate: REVIEW_DATE_FORMATTER.format(reviewDate),
+        age: formatRelativeAge(reviewDate, now),
+        daysOwned: computeDaysOwned(reviewDate, now),
+      };
     });
-  });
+  }, [detail?.reviews]);
 
-  const reviewedAt = new Date();
-  const reviewRows = (detail?.reviews || []).map((review) => ({
-    ...review,
-    formattedDate: formatReviewDate(review.date),
-    age: formatRelativeAge(review.date, reviewedAt),
-    daysOwned: daysBetween(review.date, reviewedAt),
-  }));
-
-  const computedRelated = detail ? computeRelated(catalog, detail) : [];
-  const related = computedRelated.length
-    ? computedRelated
-    : (detail?.related || []).map((item) => ({ categoryLabel: 'Stoneware', ...item }));
+  const related = useMemo(() => {
+    if (!detail) return [];
+    const computedRelated = computeRelated(catalog, detail);
+    if (computedRelated.length) return computedRelated;
+    if (detail.related?.length) {
+      const catalogBySlug = new Map(catalog.map((item) => [item.slug, item]));
+      return detail.related.map((item) => {
+        const match = catalogBySlug.get(item.slug);
+        return {
+          categoryLabel: match?.categoryLabel || 'Stoneware',
+          compareAtPrice: match?.compareAtPrice ?? item.compareAtPrice ?? null,
+          ...item,
+        };
+      });
+    }
+    return [];
+  }, [detail, catalog]);
 
   if (loadStatus === 'error') {
     return (
@@ -252,21 +251,12 @@ export default function Product() {
   const highPrice = historyPrices.length ? Math.max(...historyPrices) : detail.price;
 
   const handleSize = (code) => {
-    document.querySelectorAll('.size-option').forEach((node) => {
-      void node.offsetHeight;
-    });
     setSelectedSize(code);
     const nextSize = detail.sizes.find((size) => size.code === code);
     setFlash(nextSize ? `${nextSize.label} selected — ready to add.` : '');
   };
 
   const handleAddToCart = () => {
-    const media = document.querySelector('.product-main-image');
-    if (media) void media.getBoundingClientRect();
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      void node.offsetHeight;
-    });
-
     addToCart({
       id: `${detail.slug}-${selectedSize}`,
       slug: detail.slug,
@@ -290,12 +280,6 @@ export default function Product() {
   };
 
   const handleShowAll = () => {
-    let measured = 0;
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      measured += node.offsetHeight;
-    });
-    const firstReview = document.querySelector('[data-testid="review-item"]');
-    if (firstReview) measured += firstReview.getBoundingClientRect().top;
     setShowAllReviews(true);
   };
 
@@ -313,7 +297,14 @@ export default function Product() {
         </nav>
 
         <div className="studio-note">
-          <img className="studio-note-image" src="/images/collection-header.png" alt="" />
+          <ResponsiveImage
+            className="studio-note-image"
+            src="/images/collection-header.png"
+            alt=""
+            width={1400}
+            height={1400}
+            sizes="(max-width: 1180px) 100vw, 1140px"
+          />
           <div className="studio-note-scrim" aria-hidden="true" />
           <div className="container studio-note-copy">
             <p className="eyebrow">Small batch · Mendocino Coast</p>
@@ -332,22 +323,50 @@ export default function Product() {
         <div className="product-layout">
           <div className="product-visual">
             <div className="product-media">
-              <img
+              <ResponsiveImage
                 className="product-main-image"
                 data-testid="product-image"
                 src={detail.image}
                 alt={detail.name}
+                width={1400}
+                height={1400}
+                sizes="(max-width: 980px) 92vw, 560px"
+                fetchPriority="high"
               />
             </div>
             <div className="product-thumbs" aria-hidden="true">
               <div className="thumb active">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src="/images/room-preview.png" alt="" loading="lazy" />
+                <ResponsiveImage
+                  src="/images/room-preview.png"
+                  alt=""
+                  width={1600}
+                  height={1200}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
             </div>
           </div>
@@ -473,12 +492,16 @@ export default function Product() {
               Room preview shows the piece at {detail.attributes.heightCm} cm tall next to a 42 cm vessel.
             </p>
           </div>
-          <img
+          <ResponsiveImage
             className="room-preview"
             data-testid="room-preview"
             src="/images/room-preview.png"
             alt={`${detail.name} shown at scale in a studio room`}
+            width={1600}
+            height={1200}
+            sizes="(max-width: 980px) 92vw, 660px"
             loading="lazy"
+            decoding="async"
           />
         </section>
 
