@@ -1,6 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { searchCatalog } from '../lib/fuzzy.js';
 
@@ -54,10 +56,14 @@ export default function Shop() {
   return (
     <div className="shop-page">
       <section className="collection-banner">
-        <img
+        <ResponsiveImage
           className="collection-banner-image"
           src={config?.collectionImage || '/images/collection-header.png'}
           alt="Four stoneware vessels arranged on a studio plinth"
+          width={1400}
+          height={1400}
+          sizes="100vw"
+          fetchPriority="high"
         />
         <div className="collection-banner-scrim" aria-hidden="true" />
         <div className="collection-banner-copy">
@@ -79,7 +85,7 @@ export default function Shop() {
               Search the collection
             </label>
             <div className="search-field">
-              <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
+              <Icon name="magnifying-glass" />
               <input
                 id="shop-search"
                 data-testid="search-input"
@@ -91,7 +97,7 @@ export default function Shop() {
               />
               {query ? (
                 <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="Clear search">
-                  <i className="fa-solid fa-xmark" aria-hidden="true" />
+                  <Icon name="xmark" />
                 </button>
               ) : null}
             </div>

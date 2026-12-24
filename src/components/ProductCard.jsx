@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { formatPrice } from '../lib/api.js';
+import ResponsiveImage from './ResponsiveImage.jsx';
 import Stars from './Stars.jsx';
 
 export default function ProductCard({ product, loading = 'lazy' }) {
@@ -11,10 +12,13 @@ export default function ProductCard({ product, loading = 'lazy' }) {
       data-slug={product.slug}
     >
       <div className="product-card-media">
-        <img
+        <ResponsiveImage
           data-testid="product-image"
           src={product.image}
           alt={product.name}
+          width={1400}
+          height={1400}
+          sizes="(max-width: 699px) 46vw, (max-width: 999px) 31vw, 270px"
           loading={loading}
           decoding="async"
         />
