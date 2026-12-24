@@ -1,12 +1,84 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chart from 'chart.js/auto';
-import moment from 'moment';
 import ProductCard from '../components/ProductCard.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+
+const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+
+function parseDateParts(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr));
+  if (match) {
+    return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+  }
+  const fallback = new Date(dateStr);
+  return {
+    year: fallback.getUTCFullYear(),
+    month: fallback.getUTCMonth() + 1,
+    day: fallback.getUTCDate(),
+  };
+}
+
+function formatReviewDate(dateStr) {
+  const { year, month, day } = parseDateParts(dateStr);
+  return REVIEW_DATE_FORMATTER.format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function daysBetween(dateStr, now) {
+  const { year, month, day } = parseDateParts(dateStr);
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const reviewUtc = Date.UTC(year, month - 1, day);
+  return Math.trunc((todayUtc - reviewUtc) / 86_400_000);
+}
+
+function formatRelativeAge(dateStr, now) {
+  const { year, month, day } = parseDateParts(dateStr);
+  const reviewDate = new Date(year, month - 1, day);
+  const diffMs = now.getTime() - reviewDate.getTime();
+  const sign = diffMs >= 0 ? -1 : 1;
+  const absMs = Math.abs(diffMs);
+  const seconds = Math.round(absMs / 1000);
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.round(minutes / 60);
+  const days = Math.round(absMs / 86_400_000);
+  const absMonths = Math.abs(
+    Math.round(
+      (now.getFullYear() - reviewDate.getFullYear()) * 12 +
+        (now.getMonth() - reviewDate.getMonth()) +
+        (now.getDate() - reviewDate.getDate()) / 30,
+    ),
+  );
+  const years = Math.round(days / 365);
+
+  if (seconds < 45) return sign < 0 ? 'a few seconds ago' : 'in a few seconds';
+  if (seconds < 90) return sign < 0 ? 'a minute ago' : 'in a minute';
+  if (minutes < 45) return RELATIVE_TIME_FORMATTER.format(sign * minutes, 'minute');
+  if (minutes < 90) return sign < 0 ? 'an hour ago' : 'in an hour';
+  if (hours < 22) return RELATIVE_TIME_FORMATTER.format(sign * hours, 'hour');
+  if (hours < 36) return sign < 0 ? 'a day ago' : 'in a day';
+  if (days < 26) return RELATIVE_TIME_FORMATTER.format(sign * days, 'day');
+  if (days < 45) return sign < 0 ? 'a month ago' : 'in a month';
+  if (absMonths < 11) {
+    return absMonths <= 1
+      ? sign < 0
+        ? 'a month ago'
+        : 'in a month'
+      : RELATIVE_TIME_FORMATTER.format(sign * absMonths, 'month');
+  }
+  if (years <= 1) return sign < 0 ? 'a year ago' : 'in a year';
+  return RELATIVE_TIME_FORMATTER.format(sign * years, 'year');
+}
 
 export default function Product() {
   const { slug } = useParams();
@@ -134,12 +206,12 @@ export default function Product() {
     });
   });
 
-  const reviewedAt = moment();
+  const reviewedAt = new Date();
   const reviewRows = (detail?.reviews || []).map((review) => ({
     ...review,
-    formattedDate: moment(review.date).format('dddd, MMMM D, YYYY'),
-    age: moment(review.date).fromNow(),
-    daysOwned: reviewedAt.diff(moment(review.date), 'days'),
+    formattedDate: formatReviewDate(review.date),
+    age: formatRelativeAge(review.date, reviewedAt),
+    daysOwned: daysBetween(review.date, reviewedAt),
   }));
 
   const computedRelated = detail ? computeRelated(catalog, detail) : [];

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import Icon from '../components/Icon.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { formatPrice } from '../lib/api.js';
 
@@ -132,7 +133,7 @@ export default function Cart() {
                 </article>
               ))}
               <Link className="text-link cart-continue" to="/shop">
-                <i className="fa-solid fa-arrow-left" aria-hidden="true" /> Continue shopping
+                <Icon name="arrow-left" /> Continue shopping
               </Link>
             </div>
 

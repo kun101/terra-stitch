@@ -1,5 +1,3 @@
-import _ from 'lodash';
-
 export function levenshtein(a, b) {
   if (a === b) return 0;
   const m = a.length;
@@ -105,7 +103,7 @@ export function forceLayoutOfCards() {
 }
 
 export function buildRecommendationBoard(products, draft) {
-  const catalog = _.cloneDeep(products);
+  const catalog = products.map((product) => ({ ...product }));
   const term = String(draft || 'clay').toLowerCase().trim() || 'clay';
   const queryGrams = ngrams(term, 3);
 
@@ -148,7 +146,7 @@ export function buildRecommendationBoard(products, draft) {
 }
 
 export function searchCatalog(products, rawQuery) {
-  const catalog = _.cloneDeep(products);
+  const catalog = products.map((product) => ({ ...product }));
   const term = String(rawQuery || '').toLowerCase().trim();
   const scoringTerm = term || 'clay';
   const queryGrams = ngrams(scoringTerm, 3);

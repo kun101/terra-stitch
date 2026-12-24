@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
@@ -116,10 +117,10 @@ export default function Home() {
             </div>
             <div className="carousel-controls">
               <button type="button" data-testid="carousel-prev" className="round-button" onClick={goPrev} aria-label="Previous featured piece">
-                <i className="fa-solid fa-arrow-left" aria-hidden="true" />
+                <Icon name="arrow-left" />
               </button>
               <button type="button" data-testid="carousel-next" className="round-button" onClick={goNext} aria-label="Next featured piece">
-                <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+                <Icon name="arrow-right" />
               </button>
             </div>
           </div>
@@ -149,7 +150,7 @@ export default function Home() {
                         <span>{slide.reviewCount} reviews</span>
                       </div>
                       <Link className="text-link" to={`/product/${slide.slug}`}>
-                        View piece <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+                        View piece <Icon name="arrow-right" />
                       </Link>
                     </div>
                   </article>
@@ -180,7 +181,7 @@ export default function Home() {
               <h2>New arrivals</h2>
             </div>
             <Link className="text-link" to="/shop">
-              Shop all 48 pieces <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+              Shop all 48 pieces <Icon name="arrow-right" />
             </Link>
           </div>
           <div className="product-grid arrivals-grid" data-testid="new-arrivals">
