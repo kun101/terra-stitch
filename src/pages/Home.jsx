@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
 import Stars from '../components/Stars.jsx';
@@ -31,17 +31,25 @@ export default function Home() {
     };
   }, []);
 
-  const board = buildRecommendationBoard(catalog, emailDraft);
+  const board = useMemo(() => buildRecommendationBoard(catalog, emailDraft), [catalog, emailDraft]);
 
-  const featured = catalog
-    .filter((product) => product.featured)
-    .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
-    .slice(0, 5);
-  const newest = catalog
-    .filter((product) => product.isNew)
-    .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .slice(0, 8);
+  const featured = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.featured)
+        .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
+        .slice(0, 5),
+    [catalog],
+  );
+  const newest = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.isNew)
+        .slice()
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .slice(0, 8),
+    [catalog],
+  );
 
   const slides = featured.length ? featured : catalog.slice(0, 5);
   const newArrivals = newest.length ? newest : catalog.slice(0, 8);
@@ -70,13 +78,11 @@ export default function Home() {
 
   const goNext = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex + 1) % slides.length);
   };
 
   const goPrev = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex - 1 + slides.length) % slides.length);
   };
 
