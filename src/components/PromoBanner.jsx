@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useStore } from '../context/StoreContext.jsx';
+import { useConfig } from '../context/StoreContext.jsx';
 
 const DEFAULT_PROMO_TEXT = 'Free studio shipping over $75 · Use code TERRA10 for 10% off your first order';
 
 export default function PromoBanner() {
-  const { config, promoDismissed, dismissPromo } = useStore();
+  const { config, promoDismissed, dismissPromo } = useConfig();
   const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {

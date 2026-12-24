@@ -4,13 +4,21 @@ import Chart from 'chart.js/auto';
 import moment from 'moment';
 import ProductCard from '../components/ProductCard.jsx';
 import Stars from '../components/Stars.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCart, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
 
+const CATEGORY_LABELS = {
+  vases: 'Vases',
+  tableware: 'Tableware',
+  planters: 'Planters',
+  sculptural: 'Sculptural',
+};
+
 export default function Product() {
   const { slug } = useParams();
-  const { catalog, addToCart } = useStore();
+  const { catalog } = useCatalog();
+  const { addToCart } = useCart();
   const [detail, setDetail] = useState(null);
   const [loadStatus, setLoadStatus] = useState('loading');
   const [loadError, setLoadError] = useState(null);
@@ -145,7 +153,10 @@ export default function Product() {
   const computedRelated = detail ? computeRelated(catalog, detail) : [];
   const related = computedRelated.length
     ? computedRelated
-    : (detail?.related || []).map((item) => ({ categoryLabel: 'Stoneware', ...item }));
+    : (detail?.related || []).map((item) => ({
+        categoryLabel: CATEGORY_LABELS[item.category] || 'Stoneware',
+        ...item,
+      }));
 
   if (loadStatus === 'error') {
     return (

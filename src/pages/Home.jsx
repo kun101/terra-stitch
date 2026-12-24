@@ -1,23 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
 import Stars from '../components/Stars.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCatalog, useConfig } from '../context/StoreContext.jsx';
 import { apiGet, apiPost } from '../lib/api.js';
 import { buildRecommendationBoard } from '../lib/fuzzy.js';
 
 export default function Home() {
-  const {
-    config,
-    catalog,
-    emailDraft,
-    setEmailDraft,
-    carouselIndex,
-    setCarouselIndex,
-  } = useStore();
+  const { config } = useConfig();
+  const { catalog, ensureCatalog } = useCatalog();
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [emailDraft, setEmailDraft] = useState('');
   const [testimonials, setTestimonials] = useState([]);
   const [newsletterState, setNewsletterState] = useState('idle');
   const [newsletterMessage, setNewsletterMessage] = useState('');
+
+  useEffect(() => {
+    ensureCatalog();
+  }, [ensureCatalog]);
 
   useEffect(() => {
     let active = true;
@@ -31,17 +31,25 @@ export default function Home() {
     };
   }, []);
 
-  const board = buildRecommendationBoard(catalog, emailDraft);
+  const board = useMemo(() => buildRecommendationBoard(catalog, emailDraft), [catalog, emailDraft]);
 
-  const featured = catalog
-    .filter((product) => product.featured)
-    .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
-    .slice(0, 5);
-  const newest = catalog
-    .filter((product) => product.isNew)
-    .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .slice(0, 8);
+  const featured = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.featured)
+        .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
+        .slice(0, 5),
+    [catalog],
+  );
+  const newest = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.isNew)
+        .slice()
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .slice(0, 8),
+    [catalog],
+  );
 
   const slides = featured.length ? featured : catalog.slice(0, 5);
   const newArrivals = newest.length ? newest : catalog.slice(0, 8);

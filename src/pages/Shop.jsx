@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCatalog, useConfig } from '../context/StoreContext.jsx';
 import { searchCatalog } from '../lib/fuzzy.js';
 
 const CATEGORY_FILTERS = [
@@ -13,11 +13,16 @@ const CATEGORY_FILTERS = [
 ];
 
 export default function Shop() {
-  const { catalog, config, status } = useStore();
+  const { config } = useConfig();
+  const { catalog, status, ensureCatalog } = useCatalog();
   const [params] = useSearchParams();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [sort, setSort] = useState('featured');
+
+  useEffect(() => {
+    ensureCatalog();
+  }, [ensureCatalog]);
 
   useEffect(() => {
     const fromUrl = params.get('category');

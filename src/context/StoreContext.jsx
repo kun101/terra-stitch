@@ -1,10 +1,12 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiGet } from '../lib/api.js';
 
 export const CART_STORAGE_KEY = 'store-cart';
 export const PROMO_STORAGE_KEY = 'store-promo-dismissed';
 
-const StoreContext = createContext(null);
+const ConfigContext = createContext(null);
+const CatalogContext = createContext(null);
+const CartContext = createContext(null);
 
 function readStoredCart() {
   try {
@@ -19,10 +21,8 @@ function readStoredCart() {
 export function StoreProvider({ children }) {
   const [config, setConfig] = useState(null);
   const [catalog, setCatalog] = useState([]);
-  const [status, setStatus] = useState('loading');
+  const [status, setStatus] = useState('idle');
   const [error, setError] = useState(null);
-  const [carouselIndex, setCarouselIndex] = useState(0);
-  const [emailDraft, setEmailDraft] = useState('');
   const [cart, setCart] = useState(readStoredCart);
   const [promoDismissed, setPromoDismissed] = useState(() => {
     try {
@@ -32,19 +32,26 @@ export function StoreProvider({ children }) {
     }
   });
 
+  const mountedRef = useRef(true);
+  const catalogLoadedRef = useRef(false);
+  const catalogPromiseRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
-    Promise.all([apiGet('/api/config'), apiGet('/api/products')])
-      .then(([nextConfig, productsPayload]) => {
+    apiGet('/api/config')
+      .then((nextConfig) => {
         if (!active) return;
         setConfig(nextConfig);
-        setCatalog(productsPayload.products || []);
-        setStatus('ready');
       })
-      .catch((loadError) => {
-        if (!active) return;
-        setError(loadError.message);
-        setStatus('error');
+      .catch(() => {
+        /* fallback defaults in UI handle missing config */
       });
     return () => {
       active = false;
@@ -59,7 +66,37 @@ export function StoreProvider({ children }) {
     }
   }, [cart]);
 
-  const addToCart = (item) => {
+  const ensureCatalog = useCallback(() => {
+    if (catalogLoadedRef.current) {
+      return Promise.resolve();
+    }
+    if (catalogPromiseRef.current) {
+      return catalogPromiseRef.current;
+    }
+
+    setStatus('loading');
+    setError(null);
+
+    const request = apiGet('/api/products?summary=1')
+      .then((productsPayload) => {
+        catalogLoadedRef.current = true;
+        catalogPromiseRef.current = null;
+        if (!mountedRef.current) return;
+        setCatalog(productsPayload.products || []);
+        setStatus('ready');
+      })
+      .catch((loadError) => {
+        catalogPromiseRef.current = null;
+        if (!mountedRef.current) return;
+        setError(loadError.message);
+        setStatus('error');
+      });
+
+    catalogPromiseRef.current = request;
+    return request;
+  }, []);
+
+  const addToCart = useCallback((item) => {
     setCart((current) => {
       const existing = current.find((entry) => entry.id === item.id);
       if (existing) {
@@ -69,56 +106,98 @@ export function StoreProvider({ children }) {
       }
       return [...current, item];
     });
-  };
+  }, []);
 
-  const updateQuantity = (id, quantity) => {
+  const updateQuantity = useCallback((id, quantity) => {
     const next = Math.max(1, Math.min(99, Number(quantity) || 1));
     setCart((current) => current.map((entry) => (entry.id === id ? { ...entry, quantity: next } : entry)));
-  };
+  }, []);
 
-  const removeItem = (id) => {
+  const removeItem = useCallback((id) => {
     setCart((current) => current.filter((entry) => entry.id !== id));
-  };
+  }, []);
 
-  const clearCart = () => setCart([]);
+  const clearCart = useCallback(() => setCart([]), []);
 
-  const dismissPromo = () => {
+  const dismissPromo = useCallback(() => {
     try {
       window.localStorage.setItem(PROMO_STORAGE_KEY, '1');
     } catch (storageError) {
       /* ignore */
     }
     setPromoDismissed(true);
-  };
+  }, []);
 
-  const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const cartSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const configValue = useMemo(
+    () => ({
+      config,
+      promoDismissed,
+      dismissPromo,
+    }),
+    [config, promoDismissed, dismissPromo],
+  );
 
-  const value = {
-    config,
-    catalog,
-    status,
-    error,
-    carouselIndex,
-    setCarouselIndex,
-    emailDraft,
-    setEmailDraft,
-    cart,
-    cartCount,
-    cartSubtotal,
-    addToCart,
-    updateQuantity,
-    removeItem,
-    clearCart,
-    promoDismissed,
-    dismissPromo,
-  };
+  const catalogValue = useMemo(
+    () => ({
+      catalog,
+      status,
+      error,
+      ensureCatalog,
+    }),
+    [catalog, status, error, ensureCatalog],
+  );
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  const cartValue = useMemo(() => {
+    const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+    const cartSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    return {
+      cart,
+      cartCount,
+      cartSubtotal,
+      addToCart,
+      updateQuantity,
+      removeItem,
+      clearCart,
+    };
+  }, [cart, addToCart, updateQuantity, removeItem, clearCart]);
+
+  return (
+    <ConfigContext.Provider value={configValue}>
+      <CatalogContext.Provider value={catalogValue}>
+        <CartContext.Provider value={cartValue}>{children}</CartContext.Provider>
+      </CatalogContext.Provider>
+    </ConfigContext.Provider>
+  );
+}
+
+export function useConfig() {
+  const value = useContext(ConfigContext);
+  if (!value) throw new Error('useConfig must be used inside StoreProvider');
+  return value;
+}
+
+export function useCatalog() {
+  const value = useContext(CatalogContext);
+  if (!value) throw new Error('useCatalog must be used inside StoreProvider');
+  return value;
+}
+
+export function useCart() {
+  const value = useContext(CartContext);
+  if (!value) throw new Error('useCart must be used inside StoreProvider');
+  return value;
 }
 
 export function useStore() {
-  const value = useContext(StoreContext);
-  if (!value) throw new Error('useStore must be used inside StoreProvider');
-  return value;
+  const configSlice = useConfig();
+  const catalogSlice = useCatalog();
+  const cartSlice = useCart();
+  return useMemo(
+    () => ({
+      ...configSlice,
+      ...catalogSlice,
+      ...cartSlice,
+    }),
+    [configSlice, catalogSlice, cartSlice],
+  );
 }

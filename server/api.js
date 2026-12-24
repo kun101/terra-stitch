@@ -5,8 +5,12 @@ import { Router } from 'express';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
+function readProducts() {
+  return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
+}
+
 function readData() {
-  const products = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
+  const products = readProducts();
   const reviews = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reviews.json'), 'utf8'));
   return { products, reviews };
 }
@@ -211,12 +215,15 @@ api.get('/config', (req, res) => {
 });
 
 api.get('/products', (req, res) => {
-  const { products, reviews } = readData();
+  const isSummary = req.query.summary === '1';
+  const products = isSummary ? readProducts() : null;
+  const data = isSummary ? null : readData();
+  const sourceProducts = isSummary ? products : data.products;
   const category = normalizeQuery(req.query.category);
   const query = normalizeQuery(req.query.q);
   const sort = String(req.query.sort || 'featured');
 
-  let filtered = products.filter((product) => {
+  let filtered = sourceProducts.filter((product) => {
     if (category && category !== 'all' && product.category !== category) return false;
     return matchesQuery(product, query);
   });
@@ -238,7 +245,12 @@ api.get('/products', (req, res) => {
       );
   }
 
-  res.json({ products: withReviews(filtered, reviews), total: filtered.length });
+  if (isSummary) {
+    res.json({ products: filtered, total: filtered.length });
+    return;
+  }
+
+  res.json({ products: withReviews(filtered, data.reviews), total: filtered.length });
 });
 
 api.get('/products/:slug', (req, res) => {

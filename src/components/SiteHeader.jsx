@@ -1,8 +1,8 @@
 import { Link, NavLink } from 'react-router-dom';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCart } from '../context/StoreContext.jsx';
 
 export default function SiteHeader() {
-  const { cartCount } = useStore();
+  const { cartCount } = useCart();
 
   return (
     <header className="site-header">
