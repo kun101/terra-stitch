@@ -9,6 +9,7 @@ const CatalogContext = createContext(null);
 const CartContext = createContext(null);
 
 function readStoredCart() {
+  if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(CART_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
@@ -18,22 +19,28 @@ function readStoredCart() {
   }
 }
 
-export function StoreProvider({ children }) {
-  const [config, setConfig] = useState(null);
-  const [catalog, setCatalog] = useState([]);
-  const [status, setStatus] = useState('idle');
+function readStoredPromoDismissed() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PROMO_STORAGE_KEY) === '1';
+  } catch (storageError) {
+    return false;
+  }
+}
+
+export function StoreProvider({ children, initialData = null }) {
+  const hasInitialCatalog = Array.isArray(initialData?.catalog);
+
+  const [config, setConfig] = useState(() => initialData?.config || null);
+  const [catalog, setCatalog] = useState(() => (hasInitialCatalog ? initialData.catalog : []));
+  const [status, setStatus] = useState(() => (hasInitialCatalog ? 'ready' : 'idle'));
   const [error, setError] = useState(null);
-  const [cart, setCart] = useState(readStoredCart);
-  const [promoDismissed, setPromoDismissed] = useState(() => {
-    try {
-      return window.localStorage.getItem(PROMO_STORAGE_KEY) === '1';
-    } catch (storageError) {
-      return false;
-    }
-  });
+  const [cart, setCart] = useState([]);
+  const [cartLoaded, setCartLoaded] = useState(false);
+  const [promoDismissed, setPromoDismissed] = useState(false);
 
   const mountedRef = useRef(true);
-  const catalogLoadedRef = useRef(false);
+  const catalogLoadedRef = useRef(hasInitialCatalog);
   const catalogPromiseRef = useRef(null);
 
   useEffect(() => {
@@ -44,6 +51,14 @@ export function StoreProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    setCart(readStoredCart());
+    setPromoDismissed(readStoredPromoDismissed());
+    setCartLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (config) return undefined;
+
     let active = true;
     apiGet('/api/config')
       .then((nextConfig) => {
@@ -53,18 +68,20 @@ export function StoreProvider({ children }) {
       .catch(() => {
         /* fallback defaults in UI handle missing config */
       });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [config]);
 
   useEffect(() => {
+    if (!cartLoaded) return;
     try {
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     } catch (storageError) {
       /* storage may be unavailable in private mode */
     }
-  }, [cart]);
+  }, [cart, cartLoaded]);
 
   const ensureCatalog = useCallback(() => {
     if (catalogLoadedRef.current) {
@@ -121,7 +138,9 @@ export function StoreProvider({ children }) {
 
   const dismissPromo = useCallback(() => {
     try {
-      window.localStorage.setItem(PROMO_STORAGE_KEY, '1');
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(PROMO_STORAGE_KEY, '1');
+      }
     } catch (storageError) {
       /* ignore */
     }
@@ -143,8 +162,9 @@ export function StoreProvider({ children }) {
       status,
       error,
       ensureCatalog,
+      initialData,
     }),
-    [catalog, status, error, ensureCatalog],
+    [catalog, status, error, ensureCatalog, initialData],
   );
 
   const cartValue = useMemo(() => {

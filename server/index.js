@@ -1,20 +1,145 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { api } from './api.js';
+import {
+  api,
+  getCatalogSummary,
+  getConfig,
+  getHomePairs,
+  getProductBySlug,
+  getProductRelated,
+  getTestimonials,
+} from './api.js';
+import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 import {
   COMPRESSIBLE_EXTENSIONS,
   createCompressionMiddleware,
   createPrecompressedStaticMiddleware,
   getStaticCacheControl,
-  sendPrecompressedFile,
 } from './compression.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
+const SSR_ENTRY = path.join(ROOT, 'dist-server', 'entry-server.js');
 const PORT = Number(process.env.PORT || 3000);
+
+function serializeBootstrapData(data) {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function escapeAttr(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+function buildLcpPreloadTag(lcpImage) {
+  if (!lcpImage?.src) return '';
+  if (isOptimizableImage(lcpImage.src)) {
+    const widths = getResponsiveWidths(lcpImage.width);
+    const avifSrcSet = buildSrcSet(lcpImage.src, 'avif', widths);
+    return `<link rel="preload" as="image" type="image/avif" imagesrcset="${escapeAttr(avifSrcSet)}" imagesizes="${escapeAttr(lcpImage.sizes)}" fetchpriority="high" />`;
+  }
+  return `<link rel="preload" href="${escapeAttr(lcpImage.src)}" as="image" fetchpriority="high" />`;
+}
+
+function buildRouteContext(pathname) {
+  const config = getConfig();
+  const renderedAt = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+
+  if (pathname === '/' || pathname === '') {
+    return {
+      initialData: {
+        config,
+        catalog: getCatalogSummary(),
+        testimonials: getTestimonials().testimonials,
+        homePairs: getHomePairs(),
+        renderedAt,
+      },
+      lcpImage: {
+        src: config.heroImage || '/images/hero.png',
+        width: 2400,
+        sizes: '100vw',
+      },
+    };
+  }
+
+  if (pathname === '/shop') {
+    return {
+      initialData: {
+        config,
+        catalog: getCatalogSummary(),
+        renderedAt,
+      },
+      lcpImage: {
+        src: config.collectionImage || '/images/collection-header.png',
+        width: 1400,
+        sizes: '100vw',
+      },
+    };
+  }
+
+  const productMatch = pathname.match(/^\/product\/([^/]+)\/?$/);
+  if (productMatch) {
+    const slug = decodeURIComponent(productMatch[1]);
+    const product = getProductBySlug(slug);
+    return {
+      initialData: {
+        config,
+        productSlug: slug,
+        product,
+        productRelated: product ? getProductRelated(slug) : [],
+        renderedAt,
+      },
+      lcpImage: product
+        ? {
+            src: product.image,
+            width: 1400,
+            sizes: '(max-width: 980px) 92vw, 560px',
+          }
+        : null,
+    };
+  }
+
+  return {
+    initialData: {
+      config,
+      renderedAt,
+    },
+    lcpImage: null,
+  };
+}
+
+let ssrRendererPromise = null;
+function loadSsrRenderer() {
+  if (!ssrRendererPromise) {
+    if (!fs.existsSync(SSR_ENTRY)) {
+      return Promise.resolve(null);
+    }
+    ssrRendererPromise = import(pathToFileURL(SSR_ENTRY).href)
+      .then((mod) => mod.render || null)
+      .catch((err) => {
+        console.error('[terra] failed to load SSR bundle', err);
+        ssrRendererPromise = null;
+        return null;
+      });
+  }
+  return ssrRendererPromise;
+}
+
+let cachedTemplate = null;
+function getHtmlTemplate() {
+  if (cachedTemplate) return cachedTemplate;
+  const indexFile = path.join(DIST, 'index.html');
+  if (!fs.existsSync(indexFile)) return null;
+  cachedTemplate = fs.readFileSync(indexFile, 'utf8');
+  return cachedTemplate;
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -35,10 +160,18 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) {
   console.warn('[terra] dist/index.html not found. Run `npm run build` before starting the production server.');
 }
 
-app.use(createPrecompressedStaticMiddleware(DIST));
+const precompressedStatic = createPrecompressedStaticMiddleware(DIST);
+app.use((req, res, next) => {
+  if (req.path === '/' || req.path === '/index.html') {
+    next();
+    return;
+  }
+  precompressedStatic(req, res, next);
+});
 
 app.use(
   express.static(DIST, {
+    index: false,
     etag: true,
     lastModified: true,
     cacheControl: false,
@@ -53,7 +186,7 @@ app.use(
   }),
 );
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Cache-Control', 'no-store');
     res.status(405).json({ error: 'Method not allowed' });
@@ -63,17 +196,37 @@ app.use((req, res, next) => {
     next();
     return;
   }
-  const indexFile = path.join(DIST, 'index.html');
-  if (!fs.existsSync(indexFile)) {
+  const template = getHtmlTemplate();
+  if (!template) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(503).type('text/plain').send('Build output not found. Run `npm run build` first.');
     return;
   }
-  if (sendPrecompressedFile(req, res, next, DIST, '/index.html', 'no-cache')) {
-    return;
-  }
+
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile('index.html', { root: DIST, etag: true, lastModified: true, cacheControl: false });
+
+  try {
+    const render = await loadSsrRenderer();
+    if (!render) {
+      res.status(200).type('text/html; charset=utf-8').send(template);
+      return;
+    }
+
+    const { initialData, lcpImage } = buildRouteContext(req.path);
+    const appHtml = await render(req.originalUrl, initialData);
+    const headHint = buildLcpPreloadTag(lcpImage);
+    const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
+
+    const html = template
+      .replace('<!--ssr-head-->', headHint)
+      .replace('<!--ssr-html-->', appHtml)
+      .replace('<!--ssr-data-->', bootstrapScript);
+
+    res.status(200).type('text/html; charset=utf-8').send(html);
+  } catch (err) {
+    console.error('[terra] SSR render failed, falling back to SPA shell', err);
+    res.status(200).type('text/html; charset=utf-8').send(template);
+  }
 });
 
 app.use('/api', (req, res) => {

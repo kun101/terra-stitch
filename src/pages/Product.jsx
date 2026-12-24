@@ -70,11 +70,17 @@ function computeDaysOwned(reviewDate, now) {
 
 export default function Product() {
   const { slug } = useParams();
-  const { catalog } = useCatalog();
+  const { catalog, initialData } = useCatalog();
   const { addToCart } = useCart();
-  const [detail, setDetail] = useState(null);
-  const [loadStatus, setLoadStatus] = useState('loading');
-  const [loadError, setLoadError] = useState(null);
+  const hasInitialProductMatch = initialData?.productSlug === slug;
+  const [detail, setDetail] = useState(() => (hasInitialProductMatch ? initialData.product : null));
+  const [loadStatus, setLoadStatus] = useState(() => {
+    if (!hasInitialProductMatch) return 'loading';
+    return initialData.product ? 'ready' : 'error';
+  });
+  const [loadError, setLoadError] = useState(() =>
+    hasInitialProductMatch && !initialData.product ? { status: 404 } : null,
+  );
   const [selectedSize, setSelectedSize] = useState('S');
   const [quantity, setQuantity] = useState(1);
   const [showAllReviews, setShowAllReviews] = useState(false);
@@ -83,14 +89,23 @@ export default function Product() {
   const chartRef = useRef(null);
 
   useEffect(() => {
+    if (detail && detail.slug === slug && loadStatus === 'ready') {
+      return undefined;
+    }
+    if (initialData?.productSlug === slug && initialData?.product === null && loadStatus === 'error') {
+      return undefined;
+    }
     let active = true;
     setLoadStatus('loading');
     setDetail(null);
+    setLoadError(null);
     setSelectedSize('S');
     setQuantity(1);
     setShowAllReviews(false);
     setFlash('');
-    window.scrollTo(0, 0);
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
     apiGet(`/api/products/${slug}`)
       .then((payload) => {
         if (!active) return;
@@ -105,7 +120,7 @@ export default function Product() {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, initialData?.productSlug]);
 
   useEffect(() => {
     if (!detail || !canvasRef.current) return undefined;
@@ -196,7 +211,7 @@ export default function Product() {
   const reviewRows = useMemo(() => {
     const reviews = detail?.reviews;
     if (!reviews?.length) return [];
-    const now = new Date();
+    const now = initialData?.renderedAt ? new Date(initialData.renderedAt) : new Date();
     return reviews.map((review) => {
       const reviewDate = parseLocalDate(review.date);
       return {
@@ -206,9 +221,15 @@ export default function Product() {
         daysOwned: computeDaysOwned(reviewDate, now),
       };
     });
-  }, [detail?.reviews]);
+  }, [detail?.reviews, initialData?.renderedAt]);
+
+  const hasInitialRelated =
+    initialData?.productSlug === slug &&
+    Array.isArray(initialData?.productRelated) &&
+    initialData.productRelated.length > 0;
 
   const related = useMemo(() => {
+    if (hasInitialRelated) return initialData.productRelated;
     if (!detail) return [];
     const computedRelated = computeRelated(catalog, detail);
     if (computedRelated.length) return computedRelated;
@@ -224,7 +245,7 @@ export default function Product() {
       });
     }
     return [];
-  }, [detail, catalog]);
+  }, [hasInitialRelated, initialData?.productRelated, detail, catalog]);
 
   if (loadStatus === 'error') {
     return (

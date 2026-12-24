@@ -6,15 +6,24 @@ import SiteFooter from './components/SiteFooter.jsx';
 import SiteHeader from './components/SiteHeader.jsx';
 import { StoreProvider } from './context/StoreContext.jsx';
 
-const Cart = lazy(() => import('./pages/Cart.jsx'));
-const Home = lazy(() => import('./pages/Home.jsx'));
-const NotFound = lazy(() => import('./pages/NotFound.jsx'));
-const Product = lazy(() => import('./pages/Product.jsx'));
-const Shop = lazy(() => import('./pages/Shop.jsx'));
+const LazyCart = lazy(() => import('./pages/Cart.jsx'));
+const LazyHome = lazy(() => import('./pages/Home.jsx'));
+const LazyNotFound = lazy(() => import('./pages/NotFound.jsx'));
+const LazyProduct = lazy(() => import('./pages/Product.jsx'));
+const LazyShop = lazy(() => import('./pages/Shop.jsx'));
 
-export default function App() {
+const DEFAULT_PAGES = {
+  Cart: LazyCart,
+  Home: LazyHome,
+  NotFound: LazyNotFound,
+  Product: LazyProduct,
+  Shop: LazyShop,
+};
+
+export default function App({ initialData = null, pages = DEFAULT_PAGES }) {
+  const { Cart, Home, NotFound, Product, Shop } = pages;
   return (
-    <StoreProvider>
+    <StoreProvider initialData={initialData}>
       <ScrollToTop />
       <PromoBanner />
       <SiteHeader />

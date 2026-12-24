@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
+import { buildRecommendationBoard } from '../src/lib/fuzzy.js';
+import { computeRelated } from '../src/lib/similarity.js';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
@@ -226,17 +228,21 @@ function buildCatalogCache() {
   }
 
   const catalogProducts = [];
+  const catalogProductBySlug = new Map();
   const haystackBySlug = new Map();
+  const detailPayloadBySlug = new Map();
   const detailResponseBySlug = new Map();
 
   for (const product of products) {
     const rawReviews = rawReviewsBySlug.get(product.slug) || [];
     const sortedReviews = sortedReviewsBySlug.get(product.slug) || [];
 
-    catalogProducts.push({
+    const catalogProduct = {
       ...product,
       reviews: rawReviews,
-    });
+    };
+    catalogProducts.push(catalogProduct);
+    catalogProductBySlug.set(product.slug, catalogProduct);
     haystackBySlug.set(product.slug, buildSearchHaystack(product));
 
     const detailPayload = {
@@ -245,6 +251,7 @@ function buildCatalogCache() {
       related: buildRelated(product, products, vectorBySlug),
       priceHistory: buildPriceHistory(product),
     };
+    detailPayloadBySlug.set(product.slug, detailPayload);
     detailResponseBySlug.set(product.slug, buildCachedResponse(detailPayload));
   }
 
@@ -263,23 +270,24 @@ function buildCatalogCache() {
 
   return {
     catalogProducts,
+    catalogProductBySlug,
     featuredProducts,
     summaryProducts,
     featuredSummaryProducts,
     haystackBySlug,
     defaultProductsResponse,
     defaultSummaryProductsResponse,
+    detailPayloadBySlug,
     detailResponseBySlug,
+    homePairs: null,
+    relatedBySlug: new Map(),
   };
 }
 
 const CATALOG = buildCatalogCache();
 
-export const api = Router();
-
-api.get('/config', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.json({
+export function getConfig() {
+  return {
     store: {
       name: 'Terra & Kiln',
       tagline: 'Hand-thrown stoneware from a small coastal studio',
@@ -296,7 +304,46 @@ api.get('/config', (req, res) => {
     collectionImage: '/images/collection-header.png',
     categories: CATEGORIES,
     announcement: 'New autumn glaze run is live — small batches only.',
-  });
+  };
+}
+
+export function getCatalogSummary() {
+  return CATALOG.featuredSummaryProducts;
+}
+
+export function getHomePairs() {
+  if (!CATALOG.homePairs) {
+    CATALOG.homePairs = buildRecommendationBoard(CATALOG.catalogProducts, '')
+      .pairs.slice(0, 3)
+      .map(({ slug, name, priceLabel }) => ({ slug, name, priceLabel }));
+  }
+  return CATALOG.homePairs;
+}
+
+export function getProductBySlug(slug) {
+  return CATALOG.detailPayloadBySlug.get(slug) || null;
+}
+
+export function getProductRelated(slug) {
+  if (CATALOG.relatedBySlug.has(slug)) {
+    return CATALOG.relatedBySlug.get(slug);
+  }
+  const product = CATALOG.catalogProductBySlug.get(slug);
+  if (!product) return [];
+  const related = computeRelated(CATALOG.catalogProducts, product).map(({ reviews: _reviews, ...rest }) => rest);
+  CATALOG.relatedBySlug.set(slug, related);
+  return related;
+}
+
+export function getTestimonials() {
+  return { testimonials: TESTIMONIALS };
+}
+
+export const api = Router();
+
+api.get('/config', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.json(getConfig());
 });
 
 api.get('/products', (req, res) => {
@@ -356,7 +403,7 @@ api.get('/products/:slug', (req, res) => {
 
 api.get('/testimonials', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=60');
-  res.json({ testimonials: TESTIMONIALS });
+  res.json(getTestimonials());
 });
 
 api.post('/newsletter', (req, res) => {

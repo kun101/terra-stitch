@@ -9,7 +9,7 @@ const gzipCompress = promisify(zlib.gzip);
 export const COMPRESSIBLE_EXTENSIONS = new Set(['.html', '.js', '.css', '.ttf', '.svg', '.json']);
 
 const COMPRESSIBLE_CONTENT_TYPE_RE =
-  /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-font-ttf)|image\/svg\+xml|font\/ttf|\S+\+(?:json|xml))(?:;|$)/i;
+  /^(?:text\/[^;\s]+|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-font-ttf)|image\/svg\+xml|font\/ttf|\S+\+(?:json|xml))(?:;|$)/i;
 
 /**
  * Parses Accept-Encoding and picks the preferred supported encoding ('br' or 'gzip').
