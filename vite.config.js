@@ -6,10 +6,9 @@ export default defineConfig(({ isSsrBuild }) => ({
   build: {
     outDir: isSsrBuild ? 'dist-server' : 'dist',
     copyPublicDir: !isSsrBuild,
-    minify: false,
-    cssMinify: false,
+    minify: true,
+    cssMinify: true,
     sourcemap: false,
-    assetsInlineLimit: 0,
     rollupOptions: {
       output: isSsrBuild
         ? {

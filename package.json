@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build && vite build --ssr src/entry-server.jsx --outDir dist-server && node scripts/build-images.mjs",
+    "build": "vite build && vite build --ssr src/entry-server.jsx --outDir dist-server && node scripts/build-images.mjs && node scripts/precompress.mjs",
     "start": "node server/index.js",
     "test": "playwright test",
     "perf": "node scripts/perf.mjs",
@@ -17,12 +17,8 @@
     "data": "node tools/generate-data.mjs"
   },
   "dependencies": {
-    "@fortawesome/fontawesome-free": "^7.3.1",
-    "bootstrap": "^5.3.9",
     "chart.js": "^4.6.3",
-    "core-js": "^3.52.0",
     "express": "^5.3.0",
-    "moment": "^2.31.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"
