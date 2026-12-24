@@ -78,13 +78,11 @@ export default function Home() {
 
   const goNext = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex + 1) % slides.length);
   };
 
   const goPrev = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex - 1 + slides.length) % slides.length);
   };
 

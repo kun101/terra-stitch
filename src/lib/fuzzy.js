@@ -1,4 +1,6 @@
-import _ from 'lodash';
+const PRICE_FORMATTER = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const RATING_FORMATTER = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const CATALOG_INDEX_CACHE = new WeakMap();
 
 export function levenshtein(a, b) {
   if (a === b) return 0;
@@ -59,6 +61,37 @@ function rememberVocabulary(words) {
   }
 }
 
+function getCatalogIndex(products) {
+  if (!Array.isArray(products) || products.length === 0) return [];
+  const cached = CATALOG_INDEX_CACHE.get(products);
+  if (cached) return cached;
+
+  const indexed = products.map((product) => {
+    const name = product.name || '';
+    const shortDescription = product.shortDescription || '';
+    const description = product.description || '';
+    const tags = Array.isArray(product.tags) ? product.tags : [];
+    const colorway = product.colorway || '';
+
+    rememberVocabulary(name.split(' '));
+    rememberVocabulary(tags);
+
+    return {
+      product,
+      lowerName: name.toLowerCase(),
+      tags,
+      haystack: `${name} ${shortDescription} ${description} ${tags.join(' ')} ${colorway}`.toLowerCase(),
+      recGrams: ngrams(`${name} ${shortDescription} ${description}`, 4),
+      descGrams: ngrams(description, 4),
+      priceLabel: PRICE_FORMATTER.format(product.price),
+      ratingLabel: RATING_FORMATTER.format(product.rating),
+    };
+  });
+
+  CATALOG_INDEX_CACHE.set(products, indexed);
+  return indexed;
+}
+
 export function correctionFor(rawQuery) {
   const query = String(rawQuery || '').toLowerCase().trim();
   if (query.length < 3) return { suggestion: '', corrected: '' };
@@ -83,118 +116,68 @@ export function suggestCorrection(rawQuery) {
   return correctionFor(rawQuery).suggestion;
 }
 
-export function readLayout() {
-  let total = 0;
-  const nodes = document.querySelectorAll('.reveal, [data-testid="product-card"], [data-testid="carousel-slide"]');
-  nodes.forEach((node) => {
-    const rect = node.getBoundingClientRect();
-    total += rect.height + rect.width + rect.top;
-  });
-  return total;
-}
-
-export function forceLayoutOfCards() {
-  const cards = document.querySelectorAll('[data-testid="product-card"]');
-  let total = 0;
-  cards.forEach((card) => {
-    total += card.getBoundingClientRect().height;
-    const image = card.querySelector('img');
-    if (image) total += image.offsetHeight + image.naturalWidth;
-  });
-  return total;
-}
-
 export function buildRecommendationBoard(products, draft) {
-  const catalog = _.cloneDeep(products);
+  const indexed = getCatalogIndex(products);
+  if (indexed.length === 0) return { pairs: [], all: [] };
+
   const term = String(draft || 'clay').toLowerCase().trim() || 'clay';
   const queryGrams = ngrams(term, 3);
 
-  for (const product of catalog) {
-    rememberVocabulary(product.name.split(' '));
-    rememberVocabulary(product.tags);
-  }
-
-  const scored = catalog.map((product) => {
-    const reviews = product.reviews || [];
+  const scored = indexed.map((entry) => {
+    const { product, lowerName, tags, recGrams, priceLabel } = entry;
     let score = 0;
 
-    const title = product.name.toLowerCase();
-    score += 12 / (1 + levenshtein(term, title));
-    score += diceCoefficient(queryGrams, ngrams(`${product.name} ${product.shortDescription} ${product.description}`, 4)) * 26;
+    score += 12 / (1 + levenshtein(term, lowerName));
+    score += diceCoefficient(queryGrams, recGrams) * 26;
 
-    for (let i = 0; i < reviews.length; i += 1) {
-      const review = reviews[i];
-      const reviewTitle = review.title.toLowerCase();
-      score += 4 / (1 + levenshtein(term, reviewTitle));
-      score += diceCoefficient(queryGrams, ngrams(reviewTitle, 3)) * 10;
-      score += diceCoefficient(queryGrams, ngrams(review.body.slice(0, 90), 3)) * 4;
-    }
-
-    for (let i = 0; i < product.tags.length; i += 1) {
-      score += 3 / (1 + levenshtein(term, product.tags[i]));
+    for (let i = 0; i < tags.length; i += 1) {
+      score += 3 / (1 + levenshtein(term, tags[i]));
     }
 
     score += product.rating * 0.4;
 
-    const priceLabel = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(product.price);
-
     return { ...product, _score: score, priceLabel };
   });
-
-  readLayout();
 
   scored.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
   return { pairs: scored.slice(0, 4), all: scored };
 }
 
 export function searchCatalog(products, rawQuery) {
-  const catalog = _.cloneDeep(products);
+  const indexed = getCatalogIndex(products);
+  if (indexed.length === 0) return { rows: [], suggestion: '' };
+
   const term = String(rawQuery || '').toLowerCase().trim();
   const scoringTerm = term || 'clay';
   const queryGrams = ngrams(scoringTerm, 3);
 
-  for (const product of catalog) {
-    rememberVocabulary(product.name.split(' '));
-    rememberVocabulary(product.tags);
-  }
-
   const { suggestion, corrected } = correctionFor(term);
-  const searchTerms = [term, corrected].filter(Boolean);
+  const searchCandidates = [term, corrected]
+    .filter(Boolean)
+    .map((candidate) => ({
+      candidate,
+      tokens: candidate.split(/\s+/).filter(Boolean),
+    }));
 
-  const rows = catalog.map((product) => {
-    const reviews = product.reviews || [];
-    const haystack = `${product.name} ${product.shortDescription} ${product.description} ${product.tags.join(' ')} ${product.colorway}`.toLowerCase();
+  const rows = indexed.map((entry) => {
+    const { product, lowerName, haystack, descGrams, priceLabel, ratingLabel } = entry;
     let score = 0;
 
-    for (const candidate of searchTerms) {
+    for (let c = 0; c < searchCandidates.length; c += 1) {
+      const { candidate, tokens } = searchCandidates[c];
       if (haystack.includes(candidate)) score += 60;
-      if (product.name.toLowerCase().includes(candidate)) score += 80;
-      const tokens = candidate.split(/\s+/).filter(Boolean);
-      for (const token of tokens) {
-        if (haystack.includes(token)) score += 12;
+      if (lowerName.includes(candidate)) score += 80;
+      for (let t = 0; t < tokens.length; t += 1) {
+        if (haystack.includes(tokens[t])) score += 12;
       }
     }
 
-    score += 10 / (1 + levenshtein(scoringTerm, product.name.toLowerCase()));
-    score += diceCoefficient(queryGrams, ngrams(product.description, 4)) * 20;
-
-    for (let i = 0; i < reviews.length; i += 1) {
-      const review = reviews[i];
-      const reviewTitle = review.title.toLowerCase();
-      score += diceCoefficient(queryGrams, ngrams(reviewTitle, 3)) * 6;
-      score += 2 / (1 + levenshtein(scoringTerm, reviewTitle));
-      if (i % 2 === 0) {
-        score += diceCoefficient(queryGrams, ngrams(review.body.slice(0, 80), 3)) * 3;
-      }
-    }
-
-    const priceLabel = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(product.price);
-    const ratingLabel = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(product.rating);
+    score += 10 / (1 + levenshtein(scoringTerm, lowerName));
+    score += diceCoefficient(queryGrams, descGrams) * 20;
+    score += product.rating * 0.4;
 
     return { ...product, _score: score, priceLabel, ratingLabel };
   });
-
-  forceLayoutOfCards();
 
   const filtered = term ? rows.filter((row) => row._score >= 14) : rows;
   filtered.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
