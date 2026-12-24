@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { searchCatalog } from '../lib/fuzzy.js';
 
@@ -54,10 +55,14 @@ export default function Shop() {
   return (
     <div className="shop-page">
       <section className="collection-banner">
-        <img
+        <ResponsiveImage
           className="collection-banner-image"
           src={config?.collectionImage || '/images/collection-header.png'}
           alt="Four stoneware vessels arranged on a studio plinth"
+          width={1400}
+          height={1400}
+          sizes="100vw"
+          fetchPriority="high"
         />
         <div className="collection-banner-scrim" aria-hidden="true" />
         <div className="collection-banner-copy">

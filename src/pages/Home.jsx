@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { apiGet, apiPost } from '../lib/api.js';
@@ -89,10 +90,14 @@ export default function Home() {
   return (
     <div className="home">
       <section className="hero" data-testid="hero">
-        <img
+        <ResponsiveImage
           className="hero-image"
           src={config?.heroImage || '/images/hero.png'}
           alt="A row of hand-thrown stoneware vessels on a studio shelf"
+          width={2400}
+          height={1350}
+          sizes="100vw"
+          fetchPriority="high"
         />
         <div className="hero-scrim" aria-hidden="true" />
         <div className="hero-copy">
@@ -144,7 +149,15 @@ export default function Home() {
                 slides.map((slide) => (
                   <article className="carousel-slide" data-testid="carousel-slide" key={slide.slug}>
                     <div className="carousel-slide-media">
-                      <img src={slide.image} alt={slide.name} />
+                      <ResponsiveImage
+                        src={slide.image}
+                        alt={slide.name}
+                        width={1400}
+                        height={1400}
+                        sizes="(max-width: 640px) 92vw, 600px"
+                        loading="lazy"
+                        decoding="async"
+                      />
                     </div>
                     <div className="carousel-copy">
                       <p className="eyebrow">{slide.badge}</p>
