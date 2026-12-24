@@ -278,6 +278,7 @@ const CATALOG = buildCatalogCache();
 export const api = Router();
 
 api.get('/config', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({
     store: {
       name: 'Terra & Kiln',
@@ -308,6 +309,7 @@ api.get('/products', (req, res) => {
 
   if (!hasCategoryFilter && !query && !isCustomSort) {
     const cached = isSummary ? CATALOG.defaultSummaryProductsResponse : CATALOG.defaultProductsResponse;
+    res.setHeader('Cache-Control', 'public, max-age=60');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('ETag', cached.etag);
     res.send(cached.buffer);
@@ -335,25 +337,30 @@ api.get('/products', (req, res) => {
     filtered.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
   }
 
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({ products: filtered, total: filtered.length });
 });
 
 api.get('/products/:slug', (req, res) => {
   const cached = CATALOG.detailResponseBySlug.get(req.params.slug);
   if (!cached) {
+    res.setHeader('Cache-Control', 'no-store');
     res.status(404).json({ error: 'Product not found', slug: req.params.slug });
     return;
   }
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('ETag', cached.etag);
   res.send(cached.buffer);
 });
 
 api.get('/testimonials', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({ testimonials: TESTIMONIALS });
 });
 
 api.post('/newsletter', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const email = String(req.body?.email || '').trim();
   const valid = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email);
   if (!valid) {
@@ -364,9 +371,11 @@ api.post('/newsletter', (req, res) => {
 });
 
 api.post('/collect', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.status(204).end();
 });
 
 api.use((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.status(404).json({ error: 'Not found' });
 });
