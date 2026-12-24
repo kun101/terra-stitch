@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { formatPrice } from '../lib/api.js';
 
@@ -104,7 +105,15 @@ export default function Cart() {
               {cart.map((item) => (
                 <article className="cart-line" data-testid="cart-item" data-slug={item.slug} key={item.id}>
                   <div className="cart-line-media">
-                    <img src={item.image} alt={item.name} loading="lazy" />
+                    <ResponsiveImage
+                      src={item.image}
+                      alt={item.name}
+                      width={1400}
+                      height={1400}
+                      sizes="104px"
+                      loading="lazy"
+                      decoding="async"
+                    />
                   </div>
                   <div className="cart-line-info">
                     <Link to={`/product/${item.slug}`} className="cart-line-title">
