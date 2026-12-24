@@ -10,9 +10,9 @@ import NotFound from './pages/NotFound.jsx';
 import Product from './pages/Product.jsx';
 import Shop from './pages/Shop.jsx';
 
-export default function App() {
+export default function App({ initialData = null }) {
   return (
-    <StoreProvider>
+    <StoreProvider initialData={initialData}>
       <ScrollToTop />
       <PromoBanner />
       <SiteHeader />

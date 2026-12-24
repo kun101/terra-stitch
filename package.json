@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build",
+    "build": "vite build && vite build --ssr src/entry-server.jsx --outDir dist-server",
     "start": "node server/index.js",
     "test": "playwright test",
     "perf": "node scripts/perf.mjs",

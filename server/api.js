@@ -2,13 +2,49 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
+import { buildRecommendationBoard } from '../src/lib/fuzzy.js';
+import { computeRelated } from '../src/lib/similarity.js';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
+let cachedData = null;
+
 function readData() {
-  const products = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
-  const reviews = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reviews.json'), 'utf8'));
-  return { products, reviews };
+  if (!cachedData) {
+    const products = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
+    const reviews = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reviews.json'), 'utf8'));
+    const reviewsBySlug = new Map();
+    for (const review of reviews) {
+      let list = reviewsBySlug.get(review.productSlug);
+      if (!list) {
+        list = [];
+        reviewsBySlug.set(review.productSlug, list);
+      }
+      list.push(review);
+    }
+    const productsWithReviews = products.map((product) => ({
+      ...product,
+      reviews: reviewsBySlug.get(product.slug) || [],
+    }));
+    const featuredSorted = products
+      .slice()
+      .sort(
+        (a, b) =>
+          (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
+          (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
+          a.slug.localeCompare(b.slug),
+      );
+    cachedData = {
+      products,
+      reviews,
+      reviewsBySlug,
+      productsWithReviews,
+      featuredSorted,
+      homePairs: null,
+      relatedBySlug: new Map(),
+    };
+  }
+  return cachedData;
 }
 
 const CATEGORIES = [
@@ -75,10 +111,10 @@ const TESTIMONIALS = [
   },
 ];
 
-function withReviews(products, reviews) {
+function withReviews(products, reviewsBySlug) {
   return products.map((product) => ({
     ...product,
-    reviews: reviews.filter((review) => review.productSlug === product.slug),
+    reviews: reviewsBySlug.get(product.slug) || [],
   }));
 }
 
@@ -187,10 +223,8 @@ function matchesQuery(product, query) {
     .every((token) => haystack.includes(token));
 }
 
-export const api = Router();
-
-api.get('/config', (req, res) => {
-  res.json({
+export function getConfig() {
+  return {
     store: {
       name: 'Terra & Kiln',
       tagline: 'Hand-thrown stoneware from a small coastal studio',
@@ -207,14 +241,14 @@ api.get('/config', (req, res) => {
     collectionImage: '/images/collection-header.png',
     categories: CATEGORIES,
     announcement: 'New autumn glaze run is live — small batches only.',
-  });
-});
+  };
+}
 
-api.get('/products', (req, res) => {
-  const { products, reviews } = readData();
-  const category = normalizeQuery(req.query.category);
-  const query = normalizeQuery(req.query.q);
-  const sort = String(req.query.sort || 'featured');
+export function getProducts({ category: rawCategory = '', q: rawQ = '', sort: rawSort = 'featured' } = {}) {
+  const { products, reviewsBySlug } = readData();
+  const category = normalizeQuery(rawCategory);
+  const query = normalizeQuery(rawQ);
+  const sort = String(rawSort || 'featured');
 
   let filtered = products.filter((product) => {
     if (category && category !== 'all' && product.category !== category) return false;
@@ -238,30 +272,82 @@ api.get('/products', (req, res) => {
       );
   }
 
-  res.json({ products: withReviews(filtered, reviews), total: filtered.length });
-});
+  return { products: withReviews(filtered, reviewsBySlug), total: filtered.length };
+}
 
-api.get('/products/:slug', (req, res) => {
-  const { products, reviews } = readData();
-  const product = products.find((item) => item.slug === req.params.slug);
-  if (!product) {
-    res.status(404).json({ error: 'Product not found', slug: req.params.slug });
-    return;
+export function getCatalogSummary() {
+  return readData().featuredSorted;
+}
+
+export function getHomePairs() {
+  const data = readData();
+  if (!data.homePairs) {
+    data.homePairs = buildRecommendationBoard(data.productsWithReviews, '')
+      .pairs.slice(0, 3)
+      .map(({ slug, name, priceLabel }) => ({ slug, name, priceLabel }));
   }
-  const productReviews = reviews
-    .filter((review) => review.productSlug === product.slug)
+  return data.homePairs;
+}
+
+export function getProductBySlug(slug) {
+  const { products, reviewsBySlug } = readData();
+  const product = products.find((item) => item.slug === slug);
+  if (!product) return null;
+  const productReviews = (reviewsBySlug.get(product.slug) || [])
+    .slice()
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 
-  res.json({
+  return {
     ...product,
     reviews: productReviews,
     related: buildRelated(product, products),
     priceHistory: buildPriceHistory(product),
-  });
+  };
+}
+
+export function getProductRelated(slug) {
+  const data = readData();
+  if (data.relatedBySlug.has(slug)) {
+    return data.relatedBySlug.get(slug);
+  }
+  const product = data.productsWithReviews.find((item) => item.slug === slug);
+  if (!product) return [];
+  const related = computeRelated(data.productsWithReviews, product).map(({ reviews: _reviews, ...rest }) => rest);
+  data.relatedBySlug.set(slug, related);
+  return related;
+}
+
+export function getTestimonials() {
+  return { testimonials: TESTIMONIALS };
+}
+
+export const api = Router();
+
+api.get('/config', (req, res) => {
+  res.json(getConfig());
+});
+
+api.get('/products', (req, res) => {
+  res.json(
+    getProducts({
+      category: req.query.category,
+      q: req.query.q,
+      sort: req.query.sort,
+    }),
+  );
+});
+
+api.get('/products/:slug', (req, res) => {
+  const detail = getProductBySlug(req.params.slug);
+  if (!detail) {
+    res.status(404).json({ error: 'Product not found', slug: req.params.slug });
+    return;
+  }
+  res.json(detail);
 });
 
 api.get('/testimonials', (req, res) => {
-  res.json({ testimonials: TESTIMONIALS });
+  res.json(getTestimonials());
 });
 
 api.post('/newsletter', (req, res) => {

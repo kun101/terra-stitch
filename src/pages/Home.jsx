@@ -14,12 +14,15 @@ export default function Home() {
     setEmailDraft,
     carouselIndex,
     setCarouselIndex,
+    initialData,
   } = useStore();
-  const [testimonials, setTestimonials] = useState([]);
+  const hasInitialTestimonials = Array.isArray(initialData?.testimonials);
+  const [testimonials, setTestimonials] = useState(() => (hasInitialTestimonials ? initialData.testimonials : []));
   const [newsletterState, setNewsletterState] = useState('idle');
   const [newsletterMessage, setNewsletterMessage] = useState('');
 
   useEffect(() => {
+    if (testimonials.length > 0) return undefined;
     let active = true;
     apiGet('/api/testimonials')
       .then((payload) => {
@@ -29,9 +32,10 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [testimonials.length]);
 
-  const board = buildRecommendationBoard(catalog, emailDraft);
+  const useInitialPairs = !emailDraft.trim() && Array.isArray(initialData?.homePairs) && initialData.homePairs.length > 0;
+  const pairs = useInitialPairs ? initialData.homePairs : buildRecommendationBoard(catalog, emailDraft).pairs.slice(0, 3);
 
   const featured = catalog
     .filter((product) => product.featured)
@@ -202,7 +206,7 @@ export default function Home() {
             </p>
           </div>
           <ul className="pairing-list">
-            {board.pairs.slice(0, 3).map((pair) => (
+            {pairs.map((pair) => (
               <li key={pair.slug}>
                 <Link to={`/product/${pair.slug}`}>
                   <span>{pair.name}</span>

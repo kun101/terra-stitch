@@ -84,6 +84,7 @@ export function suggestCorrection(rawQuery) {
 }
 
 export function readLayout() {
+  if (typeof document === 'undefined') return 0;
   let total = 0;
   const nodes = document.querySelectorAll('.reveal, [data-testid="product-card"], [data-testid="carousel-slide"]');
   nodes.forEach((node) => {
@@ -94,6 +95,7 @@ export function readLayout() {
 }
 
 export function forceLayoutOfCards() {
+  if (typeof document === 'undefined') return 0;
   const cards = document.querySelectorAll('[data-testid="product-card"]');
   let total = 0;
   cards.forEach((card) => {
