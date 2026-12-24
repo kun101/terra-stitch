@@ -190,6 +190,7 @@ function matchesQuery(product, query) {
 export const api = Router();
 
 api.get('/config', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({
     store: {
       name: 'Terra & Kiln',
@@ -238,6 +239,7 @@ api.get('/products', (req, res) => {
       );
   }
 
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({ products: withReviews(filtered, reviews), total: filtered.length });
 });
 
@@ -245,6 +247,7 @@ api.get('/products/:slug', (req, res) => {
   const { products, reviews } = readData();
   const product = products.find((item) => item.slug === req.params.slug);
   if (!product) {
+    res.setHeader('Cache-Control', 'no-store');
     res.status(404).json({ error: 'Product not found', slug: req.params.slug });
     return;
   }
@@ -252,6 +255,7 @@ api.get('/products/:slug', (req, res) => {
     .filter((review) => review.productSlug === product.slug)
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({
     ...product,
     reviews: productReviews,
@@ -261,10 +265,12 @@ api.get('/products/:slug', (req, res) => {
 });
 
 api.get('/testimonials', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({ testimonials: TESTIMONIALS });
 });
 
 api.post('/newsletter', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const email = String(req.body?.email || '').trim();
   const valid = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email);
   if (!valid) {
@@ -275,9 +281,11 @@ api.post('/newsletter', (req, res) => {
 });
 
 api.post('/collect', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.status(204).end();
 });
 
 api.use((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.status(404).json({ error: 'Not found' });
 });
