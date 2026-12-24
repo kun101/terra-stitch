@@ -4,22 +4,22 @@ import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCatalog, useConfig } from '../context/StoreContext.jsx';
 import { apiGet, apiPost } from '../lib/api.js';
 import { buildRecommendationBoard } from '../lib/fuzzy.js';
 
 export default function Home() {
-  const {
-    config,
-    catalog,
-    emailDraft,
-    setEmailDraft,
-    carouselIndex,
-    setCarouselIndex,
-  } = useStore();
+  const { config } = useConfig();
+  const { catalog, ensureCatalog } = useCatalog();
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [emailDraft, setEmailDraft] = useState('');
   const [testimonials, setTestimonials] = useState([]);
   const [newsletterState, setNewsletterState] = useState('idle');
   const [newsletterMessage, setNewsletterMessage] = useState('');
+
+  useEffect(() => {
+    ensureCatalog();
+  }, [ensureCatalog]);
 
   useEffect(() => {
     let active = true;
