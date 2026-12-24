@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCart } from '../context/StoreContext.jsx';
 import { formatPrice } from '../lib/api.js';
 
 export default function Cart() {
-  const { cart, cartSubtotal, updateQuantity, removeItem, clearCart } = useStore();
+  const { cart, cartSubtotal, updateQuantity, removeItem, clearCart } = useCart();
   const [promoInput, setPromoInput] = useState('');
   const [promoState, setPromoState] = useState('idle');
   const [promoMessage, setPromoMessage] = useState('');

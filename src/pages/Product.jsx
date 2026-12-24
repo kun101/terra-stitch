@@ -4,9 +4,16 @@ import Chart from 'chart.js/auto';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
-import { useStore } from '../context/StoreContext.jsx';
+import { useCart, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+
+const CATEGORY_LABELS = {
+  vases: 'Vases',
+  tableware: 'Tableware',
+  planters: 'Planters',
+  sculptural: 'Sculptural',
+};
 
 const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
@@ -63,7 +70,8 @@ function computeDaysOwned(reviewDate, now) {
 
 export default function Product() {
   const { slug } = useParams();
-  const { catalog, addToCart, initialData } = useStore();
+  const { catalog, initialData } = useCatalog();
+  const { addToCart } = useCart();
   const hasInitialProductMatch = initialData?.productSlug === slug;
   const [detail, setDetail] = useState(() => (hasInitialProductMatch ? initialData.product : null));
   const [loadStatus, setLoadStatus] = useState(() => {
@@ -230,7 +238,7 @@ export default function Product() {
       return detail.related.map((item) => {
         const match = catalogBySlug.get(item.slug);
         return {
-          categoryLabel: match?.categoryLabel || 'Stoneware',
+          categoryLabel: match?.categoryLabel || CATEGORY_LABELS[item.category] || 'Stoneware',
           compareAtPrice: match?.compareAtPrice ?? item.compareAtPrice ?? null,
           ...item,
         };

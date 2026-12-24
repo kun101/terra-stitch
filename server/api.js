@@ -255,8 +255,14 @@ function buildCatalogCache() {
     detailResponseBySlug.set(product.slug, buildCachedResponse(detailPayload));
   }
 
+  const summaryProducts = products.slice();
+  const featuredSummaryProducts = summaryProducts.slice().sort(compareFeatured);
+  const defaultSummaryProductsResponse = buildCachedResponse({
+    products: featuredSummaryProducts,
+    total: featuredSummaryProducts.length,
+  });
+
   const featuredProducts = catalogProducts.slice().sort(compareFeatured);
-  const featuredSummary = products.slice().sort(compareFeatured);
   const defaultProductsResponse = buildCachedResponse({
     products: featuredProducts,
     total: featuredProducts.length,
@@ -266,9 +272,11 @@ function buildCatalogCache() {
     catalogProducts,
     catalogProductBySlug,
     featuredProducts,
-    featuredSummary,
+    summaryProducts,
+    featuredSummaryProducts,
     haystackBySlug,
     defaultProductsResponse,
+    defaultSummaryProductsResponse,
     detailPayloadBySlug,
     detailResponseBySlug,
     homePairs: null,
@@ -300,7 +308,7 @@ export function getConfig() {
 }
 
 export function getCatalogSummary() {
-  return CATALOG.featuredSummary;
+  return CATALOG.featuredSummaryProducts;
 }
 
 export function getHomePairs() {
@@ -339,6 +347,7 @@ api.get('/config', (req, res) => {
 });
 
 api.get('/products', (req, res) => {
+  const isSummary = req.query.summary === '1';
   const category = normalizeQuery(req.query.category);
   const query = normalizeQuery(req.query.q);
   const sort = String(req.query.sort || 'featured');
@@ -346,15 +355,22 @@ api.get('/products', (req, res) => {
   const hasCategoryFilter = Boolean(category && category !== 'all');
 
   if (!hasCategoryFilter && !query && !isCustomSort) {
+    const cached = isSummary ? CATALOG.defaultSummaryProductsResponse : CATALOG.defaultProductsResponse;
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('ETag', CATALOG.defaultProductsResponse.etag);
-    res.send(CATALOG.defaultProductsResponse.buffer);
+    res.setHeader('ETag', cached.etag);
+    res.send(cached.buffer);
     return;
   }
 
   const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
-  const source = isCustomSort ? CATALOG.catalogProducts : CATALOG.featuredProducts;
+  const source = isSummary
+    ? isCustomSort
+      ? CATALOG.summaryProducts
+      : CATALOG.featuredSummaryProducts
+    : isCustomSort
+      ? CATALOG.catalogProducts
+      : CATALOG.featuredProducts;
   const filtered = source.filter((product) => {
     if (hasCategoryFilter && product.category !== category) return false;
     return matchesQuery(CATALOG.haystackBySlug.get(product.slug), tokens);
