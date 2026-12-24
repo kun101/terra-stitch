@@ -1,5 +1,6 @@
 import { Link, NavLink } from 'react-router-dom';
 import { useCart } from '../context/StoreContext.jsx';
+import Icon from './Icon.jsx';
 
 export default function SiteHeader() {
   const { cartCount } = useCart();
@@ -34,7 +35,7 @@ export default function SiteHeader() {
 
         <div className="header-actions">
           <Link to="/cart" className="cart-link" data-testid="cart-link" aria-label={`Cart, ${cartCount} items`}>
-            <i className="fa-solid fa-bag-shopping" aria-hidden="true" />
+            <Icon name="bag-shopping" />
             <span>Basket</span>
             <span className="cart-count" data-testid="cart-count">
               {cartCount}

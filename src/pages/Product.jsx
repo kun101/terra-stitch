@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chart from 'chart.js/auto';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
 import { useCart, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
@@ -304,7 +305,14 @@ export default function Product() {
         </nav>
 
         <div className="studio-note">
-          <img className="studio-note-image" src="/images/collection-header.png" alt="" />
+          <ResponsiveImage
+            className="studio-note-image"
+            src="/images/collection-header.png"
+            alt=""
+            width={1400}
+            height={1400}
+            sizes="(max-width: 1180px) 100vw, 1140px"
+          />
           <div className="studio-note-scrim" aria-hidden="true" />
           <div className="container studio-note-copy">
             <p className="eyebrow">Small batch · Mendocino Coast</p>
@@ -323,22 +331,50 @@ export default function Product() {
         <div className="product-layout">
           <div className="product-visual">
             <div className="product-media">
-              <img
+              <ResponsiveImage
                 className="product-main-image"
                 data-testid="product-image"
                 src={detail.image}
                 alt={detail.name}
+                width={1400}
+                height={1400}
+                sizes="(max-width: 980px) 92vw, 560px"
+                fetchPriority="high"
               />
             </div>
             <div className="product-thumbs" aria-hidden="true">
               <div className="thumb active">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src="/images/room-preview.png" alt="" loading="lazy" />
+                <ResponsiveImage
+                  src="/images/room-preview.png"
+                  alt=""
+                  width={1600}
+                  height={1200}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
             </div>
           </div>
@@ -464,12 +500,16 @@ export default function Product() {
               Room preview shows the piece at {detail.attributes.heightCm} cm tall next to a 42 cm vessel.
             </p>
           </div>
-          <img
+          <ResponsiveImage
             className="room-preview"
             data-testid="room-preview"
             src="/images/room-preview.png"
             alt={`${detail.name} shown at scale in a studio room`}
+            width={1600}
+            height={1200}
+            sizes="(max-width: 980px) 92vw, 660px"
             loading="lazy"
+            decoding="async"
           />
         </section>
 

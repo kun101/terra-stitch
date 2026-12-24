@@ -5,10 +5,9 @@ export default defineConfig({
   plugins: [react()],
   build: {
     outDir: 'dist',
-    minify: false,
-    cssMinify: false,
+    minify: true,
+    cssMinify: true,
     sourcemap: false,
-    assetsInlineLimit: 0,
     rollupOptions: {
       output: {
         entryFileNames: 'assets/[name]-[hash].js',
