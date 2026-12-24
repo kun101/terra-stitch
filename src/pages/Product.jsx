@@ -1,12 +1,65 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chart from 'chart.js/auto';
-import moment from 'moment';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+
+const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric',
+});
+
+const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en-US', {
+  numeric: 'always',
+});
+
+const MS_PER_DAY = 86_400_000;
+
+function parseLocalDate(dateString) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ''));
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  return new Date(dateString);
+}
+
+function formatRelativeAge(reviewDate, now) {
+  const diffMs = now.getTime() - reviewDate.getTime();
+  const absMs = Math.abs(diffMs);
+  const sign = diffMs >= 0 ? -1 : 1;
+
+  const seconds = Math.round(absMs / 1000);
+  if (seconds < 45) return RELATIVE_TIME_FORMATTER.format(sign * seconds, 'second');
+
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 45) return RELATIVE_TIME_FORMATTER.format(sign * minutes, 'minute');
+
+  const hours = Math.round(minutes / 60);
+  if (hours < 22) return RELATIVE_TIME_FORMATTER.format(sign * hours, 'hour');
+
+  const days = Math.round(absMs / MS_PER_DAY);
+  if (days < 26) return RELATIVE_TIME_FORMATTER.format(sign * Math.max(1, days), 'day');
+
+  if (days < 320) {
+    const months = Math.max(1, Math.round(days / 30));
+    return RELATIVE_TIME_FORMATTER.format(sign * months, 'month');
+  }
+
+  const years = Math.max(1, Math.round(days / 365));
+  return RELATIVE_TIME_FORMATTER.format(sign * years, 'year');
+}
+
+function computeDaysOwned(reviewDate, now) {
+  const nowUtcDay = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const reviewUtcDay = Date.UTC(reviewDate.getFullYear(), reviewDate.getMonth(), reviewDate.getDate());
+  return Math.floor((nowUtcDay - reviewUtcDay) / MS_PER_DAY);
+}
 
 export default function Product() {
   const { slug } = useParams();
@@ -67,6 +120,11 @@ export default function Product() {
     const labels = history.map((point) => point.label);
     const prices = history.map((point) => point.price);
     const demand = history.map((point) => point.demand);
+
+    if (chartRef.current && chartRef.current.canvas !== canvasRef.current) {
+      chartRef.current.destroy();
+      chartRef.current = null;
+    }
 
     if (!chartRef.current) {
       chartRef.current = new Chart(canvasRef.current, {
@@ -130,7 +188,7 @@ export default function Product() {
       chartRef.current.update();
     }
     return undefined;
-  });
+  }, [detail]);
 
   useEffect(
     () => () => {
@@ -142,31 +200,44 @@ export default function Product() {
     [],
   );
 
-  useEffect(() => {
-    if (!showAllReviews) return;
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      void node.offsetHeight;
+  const reviewRows = useMemo(() => {
+    const reviews = detail?.reviews;
+    if (!reviews?.length) return [];
+    const now = initialData?.renderedAt ? new Date(initialData.renderedAt) : new Date();
+    return reviews.map((review) => {
+      const reviewDate = parseLocalDate(review.date);
+      return {
+        ...review,
+        formattedDate: REVIEW_DATE_FORMATTER.format(reviewDate),
+        age: formatRelativeAge(reviewDate, now),
+        daysOwned: computeDaysOwned(reviewDate, now),
+      };
     });
-  });
-
-  const reviewedAt = initialData?.renderedAt ? moment(initialData.renderedAt) : moment();
-  const reviewRows = (detail?.reviews || []).map((review) => ({
-    ...review,
-    formattedDate: moment(review.date).format('dddd, MMMM D, YYYY'),
-    age: moment(review.date).from(reviewedAt),
-    daysOwned: reviewedAt.diff(moment(review.date), 'days'),
-  }));
+  }, [detail?.reviews, initialData?.renderedAt]);
 
   const hasInitialRelated =
-    initialData?.productSlug === slug && Array.isArray(initialData?.productRelated) && initialData.productRelated.length > 0;
-  const computedRelated = hasInitialRelated
-    ? initialData.productRelated
-    : detail
-      ? computeRelated(catalog, detail)
-      : [];
-  const related = computedRelated.length
-    ? computedRelated
-    : (detail?.related || []).map((item) => ({ categoryLabel: 'Stoneware', ...item }));
+    initialData?.productSlug === slug &&
+    Array.isArray(initialData?.productRelated) &&
+    initialData.productRelated.length > 0;
+
+  const related = useMemo(() => {
+    if (hasInitialRelated) return initialData.productRelated;
+    if (!detail) return [];
+    const computedRelated = computeRelated(catalog, detail);
+    if (computedRelated.length) return computedRelated;
+    if (detail.related?.length) {
+      const catalogBySlug = new Map(catalog.map((item) => [item.slug, item]));
+      return detail.related.map((item) => {
+        const match = catalogBySlug.get(item.slug);
+        return {
+          categoryLabel: match?.categoryLabel || 'Stoneware',
+          compareAtPrice: match?.compareAtPrice ?? item.compareAtPrice ?? null,
+          ...item,
+        };
+      });
+    }
+    return [];
+  }, [hasInitialRelated, initialData?.productRelated, detail, catalog]);
 
   if (loadStatus === 'error') {
     return (
@@ -201,21 +272,12 @@ export default function Product() {
   const highPrice = historyPrices.length ? Math.max(...historyPrices) : detail.price;
 
   const handleSize = (code) => {
-    document.querySelectorAll('.size-option').forEach((node) => {
-      void node.offsetHeight;
-    });
     setSelectedSize(code);
     const nextSize = detail.sizes.find((size) => size.code === code);
     setFlash(nextSize ? `${nextSize.label} selected — ready to add.` : '');
   };
 
   const handleAddToCart = () => {
-    const media = document.querySelector('.product-main-image');
-    if (media) void media.getBoundingClientRect();
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      void node.offsetHeight;
-    });
-
     addToCart({
       id: `${detail.slug}-${selectedSize}`,
       slug: detail.slug,
@@ -239,12 +301,6 @@ export default function Product() {
   };
 
   const handleShowAll = () => {
-    let measured = 0;
-    document.querySelectorAll('[data-testid="review-item"]').forEach((node) => {
-      measured += node.offsetHeight;
-    });
-    const firstReview = document.querySelector('[data-testid="review-item"]');
-    if (firstReview) measured += firstReview.getBoundingClientRect().top;
     setShowAllReviews(true);
   };
 
@@ -262,7 +318,14 @@ export default function Product() {
         </nav>
 
         <div className="studio-note">
-          <img className="studio-note-image" src="/images/collection-header.png" alt="" />
+          <ResponsiveImage
+            className="studio-note-image"
+            src="/images/collection-header.png"
+            alt=""
+            width={1400}
+            height={1400}
+            sizes="(max-width: 1180px) 100vw, 1140px"
+          />
           <div className="studio-note-scrim" aria-hidden="true" />
           <div className="container studio-note-copy">
             <p className="eyebrow">Small batch · Mendocino Coast</p>
@@ -281,22 +344,50 @@ export default function Product() {
         <div className="product-layout">
           <div className="product-visual">
             <div className="product-media">
-              <img
+              <ResponsiveImage
                 className="product-main-image"
                 data-testid="product-image"
                 src={detail.image}
                 alt={detail.name}
+                width={1400}
+                height={1400}
+                sizes="(max-width: 980px) 92vw, 560px"
+                fetchPriority="high"
               />
             </div>
             <div className="product-thumbs" aria-hidden="true">
               <div className="thumb active">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src="/images/room-preview.png" alt="" loading="lazy" />
+                <ResponsiveImage
+                  src="/images/room-preview.png"
+                  alt=""
+                  width={1600}
+                  height={1200}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="thumb">
-                <img src={detail.image} alt="" loading="lazy" />
+                <ResponsiveImage
+                  src={detail.image}
+                  alt=""
+                  width={1400}
+                  height={1400}
+                  sizes="76px"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
             </div>
           </div>
@@ -422,12 +513,16 @@ export default function Product() {
               Room preview shows the piece at {detail.attributes.heightCm} cm tall next to a 42 cm vessel.
             </p>
           </div>
-          <img
+          <ResponsiveImage
             className="room-preview"
             data-testid="room-preview"
             src="/images/room-preview.png"
             alt={`${detail.name} shown at scale in a studio room`}
+            width={1600}
+            height={1200}
+            sizes="(max-width: 980px) 92vw, 660px"
             loading="lazy"
+            decoding="async"
           />
         </section>
 

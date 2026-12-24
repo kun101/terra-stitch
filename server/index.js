@@ -12,6 +12,7 @@ import {
   getProductRelated,
   getTestimonials,
 } from './api.js';
+import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -32,6 +33,16 @@ function escapeAttr(value) {
   return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 }
 
+function buildLcpPreloadTag(lcpImage) {
+  if (!lcpImage?.src) return '';
+  if (isOptimizableImage(lcpImage.src)) {
+    const widths = getResponsiveWidths(lcpImage.width);
+    const avifSrcSet = buildSrcSet(lcpImage.src, 'avif', widths);
+    return `<link rel="preload" as="image" type="image/avif" imagesrcset="${escapeAttr(avifSrcSet)}" imagesizes="${escapeAttr(lcpImage.sizes)}" fetchpriority="high" />`;
+  }
+  return `<link rel="preload" href="${escapeAttr(lcpImage.src)}" as="image" fetchpriority="high" />`;
+}
+
 function buildRouteContext(pathname) {
   const config = getConfig();
   const renderedAt = new Date().toISOString();
@@ -45,7 +56,11 @@ function buildRouteContext(pathname) {
         homePairs: getHomePairs(),
         renderedAt,
       },
-      lcpImage: config.heroImage || '/images/hero.png',
+      lcpImage: {
+        src: config.heroImage || '/images/hero.png',
+        width: 2400,
+        sizes: '100vw',
+      },
     };
   }
 
@@ -56,7 +71,11 @@ function buildRouteContext(pathname) {
         catalog: getCatalogSummary(),
         renderedAt,
       },
-      lcpImage: config.collectionImage || '/images/collection-header.png',
+      lcpImage: {
+        src: config.collectionImage || '/images/collection-header.png',
+        width: 1400,
+        sizes: '100vw',
+      },
     };
   }
 
@@ -72,7 +91,13 @@ function buildRouteContext(pathname) {
         productRelated: product ? getProductRelated(slug) : [],
         renderedAt,
       },
-      lcpImage: product ? product.image : null,
+      lcpImage: product
+        ? {
+            src: product.image,
+            width: 1400,
+            sizes: '(max-width: 980px) 92vw, 560px',
+          }
+        : null,
     };
   }
 
@@ -234,9 +259,7 @@ app.use(async (req, res, next) => {
 
     const { initialData, lcpImage } = buildRouteContext(req.path);
     const appHtml = render(req.originalUrl, initialData);
-    const headHint = lcpImage
-      ? `<link rel="preload" href="${escapeAttr(lcpImage)}" as="image" fetchpriority="high" />`
-      : '';
+    const headHint = buildLcpPreloadTag(lcpImage);
     const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
 
     const html = template

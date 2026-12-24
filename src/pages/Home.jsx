@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
+import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
 import { useStore } from '../context/StoreContext.jsx';
 import { apiGet, apiPost } from '../lib/api.js';
@@ -34,18 +35,33 @@ export default function Home() {
     };
   }, [testimonials.length]);
 
-  const useInitialPairs = !emailDraft.trim() && Array.isArray(initialData?.homePairs) && initialData.homePairs.length > 0;
-  const pairs = useInitialPairs ? initialData.homePairs : buildRecommendationBoard(catalog, emailDraft).pairs.slice(0, 3);
+  const useInitialPairs =
+    !emailDraft.trim() && Array.isArray(initialData?.homePairs) && initialData.homePairs.length > 0;
+  const pairs = useMemo(
+    () =>
+      useInitialPairs
+        ? initialData.homePairs
+        : buildRecommendationBoard(catalog, emailDraft).pairs.slice(0, 3),
+    [useInitialPairs, initialData?.homePairs, catalog, emailDraft],
+  );
 
-  const featured = catalog
-    .filter((product) => product.featured)
-    .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
-    .slice(0, 5);
-  const newest = catalog
-    .filter((product) => product.isNew)
-    .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .slice(0, 8);
+  const featured = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.featured)
+        .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
+        .slice(0, 5),
+    [catalog],
+  );
+  const newest = useMemo(
+    () =>
+      catalog
+        .filter((product) => product.isNew)
+        .slice()
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .slice(0, 8),
+    [catalog],
+  );
 
   const slides = featured.length ? featured : catalog.slice(0, 5);
   const newArrivals = newest.length ? newest : catalog.slice(0, 8);
@@ -74,23 +90,25 @@ export default function Home() {
 
   const goNext = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex + 1) % slides.length);
   };
 
   const goPrev = () => {
     if (!slides.length) return;
-    document.querySelectorAll('[data-testid="carousel-slide"]').forEach((node) => node.getBoundingClientRect());
     setCarouselIndex((safeIndex - 1 + slides.length) % slides.length);
   };
 
   return (
     <div className="home">
       <section className="hero" data-testid="hero">
-        <img
+        <ResponsiveImage
           className="hero-image"
           src={config?.heroImage || '/images/hero.png'}
           alt="A row of hand-thrown stoneware vessels on a studio shelf"
+          width={2400}
+          height={1350}
+          sizes="100vw"
+          fetchPriority="high"
         />
         <div className="hero-scrim" aria-hidden="true" />
         <div className="hero-copy">
@@ -142,7 +160,15 @@ export default function Home() {
                 slides.map((slide) => (
                   <article className="carousel-slide" data-testid="carousel-slide" key={slide.slug}>
                     <div className="carousel-slide-media">
-                      <img src={slide.image} alt={slide.name} />
+                      <ResponsiveImage
+                        src={slide.image}
+                        alt={slide.name}
+                        width={1400}
+                        height={1400}
+                        sizes="(max-width: 640px) 92vw, 600px"
+                        loading="lazy"
+                        decoding="async"
+                      />
                     </div>
                     <div className="carousel-copy">
                       <p className="eyebrow">{slide.badge}</p>

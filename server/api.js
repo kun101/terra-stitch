@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,44 +8,10 @@ import { computeRelated } from '../src/lib/similarity.js';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
-let cachedData = null;
-
-function readData() {
-  if (!cachedData) {
-    const products = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
-    const reviews = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reviews.json'), 'utf8'));
-    const reviewsBySlug = new Map();
-    for (const review of reviews) {
-      let list = reviewsBySlug.get(review.productSlug);
-      if (!list) {
-        list = [];
-        reviewsBySlug.set(review.productSlug, list);
-      }
-      list.push(review);
-    }
-    const productsWithReviews = products.map((product) => ({
-      ...product,
-      reviews: reviewsBySlug.get(product.slug) || [],
-    }));
-    const featuredSorted = products
-      .slice()
-      .sort(
-        (a, b) =>
-          (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
-          (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
-          a.slug.localeCompare(b.slug),
-      );
-    cachedData = {
-      products,
-      reviews,
-      reviewsBySlug,
-      productsWithReviews,
-      featuredSorted,
-      homePairs: null,
-      relatedBySlug: new Map(),
-    };
-  }
-  return cachedData;
+function loadRawData() {
+  const products = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'products.json'), 'utf8'));
+  const reviews = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reviews.json'), 'utf8'));
+  return { products, reviews };
 }
 
 const CATEGORIES = [
@@ -111,13 +78,6 @@ const TESTIMONIALS = [
   },
 ];
 
-function withReviews(products, reviewsBySlug) {
-  return products.map((product) => ({
-    ...product,
-    reviews: reviewsBySlug.get(product.slug) || [],
-  }));
-}
-
 function tokenVector(product) {
   const weights = new Map();
   const add = (token, weight) => {
@@ -150,14 +110,14 @@ function cosine(a, b) {
   return dot / (Math.sqrt(na) * Math.sqrt(nb));
 }
 
-function buildRelated(product, products) {
-  const base = tokenVector(product);
+function buildRelated(product, products, vectorBySlug) {
+  const base = vectorBySlug.get(product.slug);
   return products
     .filter((candidate) => candidate.slug !== product.slug)
     .map((candidate) => ({
       product: candidate,
       score:
-        cosine(base, tokenVector(candidate)) +
+        cosine(base, vectorBySlug.get(candidate.slug)) +
         (candidate.category === product.category ? 0.12 : 0) +
         (candidate.rating >= 4.6 ? 0.04 : 0),
     }))
@@ -203,9 +163,8 @@ function normalizeQuery(value) {
     .toLowerCase();
 }
 
-function matchesQuery(product, query) {
-  if (!query) return true;
-  const haystack = [
+function buildSearchHaystack(product) {
+  return [
     product.name,
     product.categoryLabel,
     product.shortDescription,
@@ -217,11 +176,107 @@ function matchesQuery(product, query) {
   ]
     .join(' ')
     .toLowerCase();
-  return query
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((token) => haystack.includes(token));
 }
+
+function matchesQuery(haystack, tokens) {
+  if (tokens.length === 0) return true;
+  return tokens.every((token) => haystack.includes(token));
+}
+
+function compareFeatured(a, b) {
+  return (
+    (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
+    (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
+    a.slug.localeCompare(b.slug)
+  );
+}
+
+function computeWeakEtag(buffer) {
+  const hash = crypto.createHash('sha1').update(buffer).digest('base64').slice(0, 27);
+  return `W/"${buffer.length.toString(16)}-${hash}"`;
+}
+
+function buildCachedResponse(payload) {
+  const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
+  return { buffer, etag: computeWeakEtag(buffer) };
+}
+
+function buildCatalogCache() {
+  const { products, reviews } = loadRawData();
+
+  const rawReviewsBySlug = new Map();
+  for (const review of reviews) {
+    let list = rawReviewsBySlug.get(review.productSlug);
+    if (!list) {
+      list = [];
+      rawReviewsBySlug.set(review.productSlug, list);
+    }
+    list.push(review);
+  }
+
+  const sortedReviewsBySlug = new Map();
+  for (const [slug, list] of rawReviewsBySlug) {
+    sortedReviewsBySlug.set(
+      slug,
+      list.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    );
+  }
+
+  const vectorBySlug = new Map();
+  for (const product of products) {
+    vectorBySlug.set(product.slug, tokenVector(product));
+  }
+
+  const catalogProducts = [];
+  const catalogProductBySlug = new Map();
+  const haystackBySlug = new Map();
+  const detailPayloadBySlug = new Map();
+  const detailResponseBySlug = new Map();
+
+  for (const product of products) {
+    const rawReviews = rawReviewsBySlug.get(product.slug) || [];
+    const sortedReviews = sortedReviewsBySlug.get(product.slug) || [];
+
+    const catalogProduct = {
+      ...product,
+      reviews: rawReviews,
+    };
+    catalogProducts.push(catalogProduct);
+    catalogProductBySlug.set(product.slug, catalogProduct);
+    haystackBySlug.set(product.slug, buildSearchHaystack(product));
+
+    const detailPayload = {
+      ...product,
+      reviews: sortedReviews,
+      related: buildRelated(product, products, vectorBySlug),
+      priceHistory: buildPriceHistory(product),
+    };
+    detailPayloadBySlug.set(product.slug, detailPayload);
+    detailResponseBySlug.set(product.slug, buildCachedResponse(detailPayload));
+  }
+
+  const featuredProducts = catalogProducts.slice().sort(compareFeatured);
+  const featuredSummary = products.slice().sort(compareFeatured);
+  const defaultProductsResponse = buildCachedResponse({
+    products: featuredProducts,
+    total: featuredProducts.length,
+  });
+
+  return {
+    catalogProducts,
+    catalogProductBySlug,
+    featuredProducts,
+    featuredSummary,
+    haystackBySlug,
+    defaultProductsResponse,
+    detailPayloadBySlug,
+    detailResponseBySlug,
+    homePairs: null,
+    relatedBySlug: new Map(),
+  };
+}
+
+const CATALOG = buildCatalogCache();
 
 export function getConfig() {
   return {
@@ -244,76 +299,31 @@ export function getConfig() {
   };
 }
 
-export function getProducts({ category: rawCategory = '', q: rawQ = '', sort: rawSort = 'featured' } = {}) {
-  const { products, reviewsBySlug } = readData();
-  const category = normalizeQuery(rawCategory);
-  const query = normalizeQuery(rawQ);
-  const sort = String(rawSort || 'featured');
-
-  let filtered = products.filter((product) => {
-    if (category && category !== 'all' && product.category !== category) return false;
-    return matchesQuery(product, query);
-  });
-
-  if (sort === 'price-asc') {
-    filtered = filtered.slice().sort((a, b) => a.price - b.price || a.slug.localeCompare(b.slug));
-  } else if (sort === 'price-desc') {
-    filtered = filtered.slice().sort((a, b) => b.price - a.price || a.slug.localeCompare(b.slug));
-  } else if (sort === 'rating') {
-    filtered = filtered.slice().sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
-  } else {
-    filtered = filtered
-      .slice()
-      .sort(
-        (a, b) =>
-          (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
-          (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
-          a.slug.localeCompare(b.slug),
-      );
-  }
-
-  return { products: withReviews(filtered, reviewsBySlug), total: filtered.length };
-}
-
 export function getCatalogSummary() {
-  return readData().featuredSorted;
+  return CATALOG.featuredSummary;
 }
 
 export function getHomePairs() {
-  const data = readData();
-  if (!data.homePairs) {
-    data.homePairs = buildRecommendationBoard(data.productsWithReviews, '')
+  if (!CATALOG.homePairs) {
+    CATALOG.homePairs = buildRecommendationBoard(CATALOG.catalogProducts, '')
       .pairs.slice(0, 3)
       .map(({ slug, name, priceLabel }) => ({ slug, name, priceLabel }));
   }
-  return data.homePairs;
+  return CATALOG.homePairs;
 }
 
 export function getProductBySlug(slug) {
-  const { products, reviewsBySlug } = readData();
-  const product = products.find((item) => item.slug === slug);
-  if (!product) return null;
-  const productReviews = (reviewsBySlug.get(product.slug) || [])
-    .slice()
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-
-  return {
-    ...product,
-    reviews: productReviews,
-    related: buildRelated(product, products),
-    priceHistory: buildPriceHistory(product),
-  };
+  return CATALOG.detailPayloadBySlug.get(slug) || null;
 }
 
 export function getProductRelated(slug) {
-  const data = readData();
-  if (data.relatedBySlug.has(slug)) {
-    return data.relatedBySlug.get(slug);
+  if (CATALOG.relatedBySlug.has(slug)) {
+    return CATALOG.relatedBySlug.get(slug);
   }
-  const product = data.productsWithReviews.find((item) => item.slug === slug);
+  const product = CATALOG.catalogProductBySlug.get(slug);
   if (!product) return [];
-  const related = computeRelated(data.productsWithReviews, product).map(({ reviews: _reviews, ...rest }) => rest);
-  data.relatedBySlug.set(slug, related);
+  const related = computeRelated(CATALOG.catalogProducts, product).map(({ reviews: _reviews, ...rest }) => rest);
+  CATALOG.relatedBySlug.set(slug, related);
   return related;
 }
 
@@ -328,22 +338,46 @@ api.get('/config', (req, res) => {
 });
 
 api.get('/products', (req, res) => {
-  res.json(
-    getProducts({
-      category: req.query.category,
-      q: req.query.q,
-      sort: req.query.sort,
-    }),
-  );
+  const category = normalizeQuery(req.query.category);
+  const query = normalizeQuery(req.query.q);
+  const sort = String(req.query.sort || 'featured');
+  const isCustomSort = sort === 'price-asc' || sort === 'price-desc' || sort === 'rating';
+  const hasCategoryFilter = Boolean(category && category !== 'all');
+
+  if (!hasCategoryFilter && !query && !isCustomSort) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('ETag', CATALOG.defaultProductsResponse.etag);
+    res.send(CATALOG.defaultProductsResponse.buffer);
+    return;
+  }
+
+  const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+  const source = isCustomSort ? CATALOG.catalogProducts : CATALOG.featuredProducts;
+  const filtered = source.filter((product) => {
+    if (hasCategoryFilter && product.category !== category) return false;
+    return matchesQuery(CATALOG.haystackBySlug.get(product.slug), tokens);
+  });
+
+  if (sort === 'price-asc') {
+    filtered.sort((a, b) => a.price - b.price || a.slug.localeCompare(b.slug));
+  } else if (sort === 'price-desc') {
+    filtered.sort((a, b) => b.price - a.price || a.slug.localeCompare(b.slug));
+  } else if (sort === 'rating') {
+    filtered.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+  }
+
+  res.json({ products: filtered, total: filtered.length });
 });
 
 api.get('/products/:slug', (req, res) => {
-  const detail = getProductBySlug(req.params.slug);
-  if (!detail) {
+  const cached = CATALOG.detailResponseBySlug.get(req.params.slug);
+  if (!cached) {
     res.status(404).json({ error: 'Product not found', slug: req.params.slug });
     return;
   }
-  res.json(detail);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('ETag', cached.etag);
+  res.send(cached.buffer);
 });
 
 api.get('/testimonials', (req, res) => {
