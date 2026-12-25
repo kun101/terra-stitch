@@ -38,10 +38,10 @@ export function StoreProvider({ children, initialData = null }) {
   const [status, setStatus] = useState(() => (hasInitialCatalog ? 'ready' : 'idle'));
   const [error, setError] = useState(null);
   const [cart, setCart] = useState([]);
-  const [cartLoaded, setCartLoaded] = useState(false);
   const [promoDismissed, setPromoDismissed] = useState(false);
 
   const mountedRef = useRef(true);
+  const cartDirtyRef = useRef(false);
   const catalogCompleteRef = useRef(isInitialCatalogComplete);
   const catalogPromiseRef = useRef(null);
 
@@ -53,9 +53,13 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   useEffect(() => {
-    setCart(readStoredCart());
-    setPromoDismissed(readStoredPromoDismissed());
-    setCartLoaded(true);
+    const storedCart = readStoredCart();
+    if (storedCart.length > 0) {
+      setCart(storedCart);
+    }
+    if (readStoredPromoDismissed()) {
+      setPromoDismissed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -77,13 +81,13 @@ export function StoreProvider({ children, initialData = null }) {
   }, [config]);
 
   useEffect(() => {
-    if (!cartLoaded) return;
+    if (!cartDirtyRef.current) return;
     try {
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     } catch (storageError) {
       /* storage may be unavailable in private mode */
     }
-  }, [cart, cartLoaded]);
+  }, [cart]);
 
   const ensureCatalog = useCallback(() => {
     if (catalogCompleteRef.current) {
@@ -117,6 +121,7 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   const addToCart = useCallback((item) => {
+    cartDirtyRef.current = true;
     setCart((current) => {
       const existing = current.find((entry) => entry.id === item.id);
       if (existing) {
@@ -129,15 +134,20 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   const updateQuantity = useCallback((id, quantity) => {
+    cartDirtyRef.current = true;
     const next = Math.max(1, Math.min(99, Number(quantity) || 1));
     setCart((current) => current.map((entry) => (entry.id === id ? { ...entry, quantity: next } : entry)));
   }, []);
 
   const removeItem = useCallback((id) => {
+    cartDirtyRef.current = true;
     setCart((current) => current.filter((entry) => entry.id !== id));
   }, []);
 
-  const clearCart = useCallback(() => setCart([]), []);
+  const clearCart = useCallback(() => {
+    cartDirtyRef.current = true;
+    setCart([]);
+  }, []);
 
   const dismissPromo = useCallback(() => {
     try {
