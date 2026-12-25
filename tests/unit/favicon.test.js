@@ -40,7 +40,7 @@ function rawRequest(port, reqPath, { method = 'GET', headers = {} } = {}) {
   });
 }
 
-async function waitForServer(port, timeoutMs = 15000) {
+async function waitForServer(port, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -54,7 +54,7 @@ async function waitForServer(port, timeoutMs = 15000) {
   throw new Error(`Server did not become ready on port ${port} within ${timeoutMs}ms`);
 }
 
-test('index.html defines a compact inline SVG data URI favicon', () => {
+test('index.html defines a compact inline SVG data URI favicon under 200 bytes', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
   assert.ok(headMatch, 'Expected <head> section in index.html');
@@ -67,9 +67,11 @@ test('index.html defines a compact inline SVG data URI favicon', () => {
 
   const hrefMatch = tag.match(/href=["'](data:image\/svg\+xml,[^"']+)["']/i);
   assert.ok(hrefMatch, 'Expected inline data:image/svg+xml URI in href');
+
+  const byteLength = Buffer.byteLength(hrefMatch[1], 'utf8');
   assert.ok(
-    hrefMatch[1].length < 200,
-    `Expected inline SVG data URI under 200 bytes (got ${hrefMatch[1].length})`,
+    byteLength < 200,
+    `Expected inline SVG data URI under 200 bytes (got ${byteLength})`,
   );
 });
 
@@ -89,28 +91,21 @@ test('/favicon.ico returns immutable 204 No Content for GET/HEAD and 405 for oth
   try {
     await waitForServer(port);
 
-    const getRes = await rawRequest(port, '/favicon.ico', {
-      method: 'GET',
-      headers: { 'Accept-Encoding': 'br, gzip' },
-    });
-    assert.equal(getRes.status, 204, `Expected 204 for GET /favicon.ico (stderr: ${stderr})`);
-    assert.equal(getRes.headers['cache-control'], 'public, max-age=31536000, immutable');
-    assert.equal(getRes.headers['content-encoding'], undefined);
-    assert.equal(getRes.body.length, 0);
-
-    const headRes = await rawRequest(port, '/favicon.ico', {
-      method: 'HEAD',
-      headers: { 'Accept-Encoding': 'br, gzip' },
-    });
-    assert.equal(headRes.status, 204);
-    assert.equal(headRes.headers['cache-control'], 'public, max-age=31536000, immutable');
-    assert.equal(headRes.headers['content-encoding'], undefined);
-    assert.equal(headRes.body.length, 0);
+    for (const method of ['GET', 'HEAD']) {
+      const res = await rawRequest(port, '/favicon.ico', {
+        method,
+        headers: { 'Accept-Encoding': 'br, gzip' },
+      });
+      assert.equal(res.status, 204, `Expected 204 for ${method} /favicon.ico (stderr: ${stderr})`);
+      assert.equal(res.headers['cache-control'], 'public, max-age=31536000, immutable');
+      assert.equal(res.headers['content-encoding'], undefined);
+      assert.equal(res.body.length, 0, `Expected empty body for ${method} /favicon.ico`);
+    }
 
     const postRes = await rawRequest(port, '/favicon.ico', {
       method: 'POST',
     });
-    assert.equal(postRes.status, 405);
+    assert.equal(postRes.status, 405, 'Expected 405 for POST /favicon.ico');
     assert.equal(postRes.headers['cache-control'], 'no-store');
     assert.deepEqual(JSON.parse(postRes.body.toString('utf8')), { error: 'Method not allowed' });
   } finally {
