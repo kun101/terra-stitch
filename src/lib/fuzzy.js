@@ -170,8 +170,8 @@ export function searchCatalog(products, rawQuery) {
       tokens: candidate.split(/\s+/).filter(Boolean),
     }));
 
-  const rows = indexed.map((entry) => {
-    const { product, lowerName, haystack, priceLabel, ratingLabel } = entry;
+  const scored = indexed.map((entry) => {
+    const { product, lowerName, haystack } = entry;
     let { descGrams } = entry;
     if (!descGrams) {
       descGrams = ngrams(product.description || '', 4);
@@ -192,11 +192,11 @@ export function searchCatalog(products, rawQuery) {
     score += diceCoefficient(queryGrams, descGrams) * 20;
     score += product.rating * 0.4;
 
-    return { ...product, _score: score, priceLabel, ratingLabel };
+    return { product, score };
   });
 
-  const filtered = rows.filter((row) => row._score >= 14);
-  filtered.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
+  const filtered = scored.filter((entry) => entry.score >= 14);
+  filtered.sort((a, b) => b.score - a.score || a.product.slug.localeCompare(b.product.slug));
 
-  return { rows: filtered, suggestion };
+  return { rows: filtered.map((entry) => entry.product), suggestion };
 }

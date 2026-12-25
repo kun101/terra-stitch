@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
@@ -130,7 +130,10 @@ export default function Shop() {
               id="shop-sort"
               data-testid="sort-select"
               value={sort}
-              onChange={(event) => setSort(event.target.value)}
+              onChange={(event) => {
+                const nextSort = event.target.value;
+                startTransition(() => setSort(nextSort));
+              }}
             >
               <option value="featured">Featured</option>
               <option value="price-asc">Price: low to high</option>
@@ -149,7 +152,7 @@ export default function Shop() {
                 data-testid={filter.testId}
                 className={category === filter.id ? 'chip active' : 'chip'}
                 aria-pressed={category === filter.id}
-                onClick={() => setCategory(filter.id)}
+                onClick={() => startTransition(() => setCategory(filter.id))}
               >
                 {filter.label}
               </button>
@@ -177,7 +180,7 @@ export default function Shop() {
               className="btn btn-clay"
               onClick={() => {
                 setQuery('');
-                setCategory('all');
+                startTransition(() => setCategory('all'));
               }}
             >
               Reset filters
