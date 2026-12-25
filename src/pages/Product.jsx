@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from '../lib/router.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
@@ -14,6 +14,8 @@ const CATEGORY_LABELS = {
   planters: 'Planters',
   sculptural: 'Sculptural',
 };
+
+const ROOM_THUMB_WIDTHS = [200, 320];
 
 const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
@@ -438,7 +440,7 @@ export default function Product() {
                   width={1600}
                   height={1200}
                   sizes="76px"
-                  widths={[200, 320]}
+                  widths={ROOM_THUMB_WIDTHS}
                   loading="lazy"
                   decoding="async"
                 />

@@ -5,6 +5,7 @@ export const CART_STORAGE_KEY = 'store-cart';
 export const PROMO_STORAGE_KEY = 'store-promo-dismissed';
 
 const ConfigContext = createContext(null);
+const PromoContext = createContext(null);
 const CatalogContext = createContext(null);
 const CartContext = createContext(null);
 
@@ -38,10 +39,10 @@ export function StoreProvider({ children, initialData = null }) {
   const [status, setStatus] = useState(() => (hasInitialCatalog ? 'ready' : 'idle'));
   const [error, setError] = useState(null);
   const [cart, setCart] = useState([]);
-  const [cartLoaded, setCartLoaded] = useState(false);
   const [promoDismissed, setPromoDismissed] = useState(false);
 
   const mountedRef = useRef(true);
+  const cartDirtyRef = useRef(false);
   const catalogCompleteRef = useRef(isInitialCatalogComplete);
   const catalogPromiseRef = useRef(null);
 
@@ -53,9 +54,13 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   useEffect(() => {
-    setCart(readStoredCart());
-    setPromoDismissed(readStoredPromoDismissed());
-    setCartLoaded(true);
+    const storedCart = readStoredCart();
+    if (storedCart.length > 0) {
+      setCart(storedCart);
+    }
+    if (readStoredPromoDismissed()) {
+      setPromoDismissed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -77,13 +82,13 @@ export function StoreProvider({ children, initialData = null }) {
   }, [config]);
 
   useEffect(() => {
-    if (!cartLoaded) return;
+    if (!cartDirtyRef.current) return;
     try {
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     } catch (storageError) {
       /* storage may be unavailable in private mode */
     }
-  }, [cart, cartLoaded]);
+  }, [cart]);
 
   const ensureCatalog = useCallback(({ force = false } = {}) => {
     if (!force && catalogCompleteRef.current) {
@@ -117,6 +122,7 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   const addToCart = useCallback((item) => {
+    cartDirtyRef.current = true;
     setCart((current) => {
       const existing = current.find((entry) => entry.id === item.id);
       if (existing) {
@@ -129,15 +135,20 @@ export function StoreProvider({ children, initialData = null }) {
   }, []);
 
   const updateQuantity = useCallback((id, quantity) => {
+    cartDirtyRef.current = true;
     const next = Math.max(1, Math.min(99, Number(quantity) || 1));
     setCart((current) => current.map((entry) => (entry.id === id ? { ...entry, quantity: next } : entry)));
   }, []);
 
   const removeItem = useCallback((id) => {
+    cartDirtyRef.current = true;
     setCart((current) => current.filter((entry) => entry.id !== id));
   }, []);
 
-  const clearCart = useCallback(() => setCart([]), []);
+  const clearCart = useCallback(() => {
+    cartDirtyRef.current = true;
+    setCart([]);
+  }, []);
 
   const dismissPromo = useCallback(() => {
     try {
@@ -153,10 +164,16 @@ export function StoreProvider({ children, initialData = null }) {
   const configValue = useMemo(
     () => ({
       config,
+    }),
+    [config],
+  );
+
+  const promoValue = useMemo(
+    () => ({
       promoDismissed,
       dismissPromo,
     }),
-    [config, promoDismissed, dismissPromo],
+    [promoDismissed, dismissPromo],
   );
 
   const catalogValue = useMemo(
@@ -187,9 +204,11 @@ export function StoreProvider({ children, initialData = null }) {
 
   return (
     <ConfigContext.Provider value={configValue}>
-      <CatalogContext.Provider value={catalogValue}>
-        <CartContext.Provider value={cartValue}>{children}</CartContext.Provider>
-      </CatalogContext.Provider>
+      <PromoContext.Provider value={promoValue}>
+        <CatalogContext.Provider value={catalogValue}>
+          <CartContext.Provider value={cartValue}>{children}</CartContext.Provider>
+        </CatalogContext.Provider>
+      </PromoContext.Provider>
     </ConfigContext.Provider>
   );
 }
@@ -197,6 +216,12 @@ export function StoreProvider({ children, initialData = null }) {
 export function useConfig() {
   const value = useContext(ConfigContext);
   if (!value) throw new Error('useConfig must be used inside StoreProvider');
+  return value;
+}
+
+export function usePromo() {
+  const value = useContext(PromoContext);
+  if (!value) throw new Error('usePromo must be used inside StoreProvider');
   return value;
 }
 
@@ -214,14 +239,16 @@ export function useCart() {
 
 export function useStore() {
   const configSlice = useConfig();
+  const promoSlice = usePromo();
   const catalogSlice = useCatalog();
   const cartSlice = useCart();
   return useMemo(
     () => ({
       ...configSlice,
+      ...promoSlice,
       ...catalogSlice,
       ...cartSlice,
     }),
-    [configSlice, catalogSlice, cartSlice],
+    [configSlice, promoSlice, catalogSlice, cartSlice],
   );
 }

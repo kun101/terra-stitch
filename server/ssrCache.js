@@ -12,7 +12,21 @@ const gzipCompress = promisify(zlib.gzip);
 export function canonicalizePath(pathname) {
   if (!pathname || pathname === '/') return '/';
   const stripped = String(pathname).replace(/\/+$/, '');
-  return stripped || '/';
+  if (!stripped) return '/';
+  if (stripped.startsWith('/product/') && stripped.indexOf('%', 9) !== -1) {
+    const rawSlug = stripped.slice(9);
+    if (rawSlug && rawSlug.indexOf('/') === -1) {
+      try {
+        const decoded = decodeURIComponent(rawSlug);
+        if (decoded && decoded.indexOf('/') === -1 && decoded.indexOf('\0') === -1) {
+          return `/product/${decoded}`;
+        }
+      } catch {
+        // Keep raw path when percent-encoding is malformed
+      }
+    }
+  }
+  return stripped;
 }
 
 /**
@@ -32,6 +46,15 @@ function stripWeakPrefix(tag) {
  */
 export function matchesIfNoneMatch(headerValue, etag) {
   if (!headerValue || !etag) return false;
+  if (typeof headerValue === 'string') {
+    if (headerValue === etag) return true;
+    if (headerValue.indexOf(',') === -1) {
+      const candidate = headerValue.trim();
+      if (!candidate) return false;
+      if (candidate === '*') return true;
+      return stripWeakPrefix(candidate) === stripWeakPrefix(etag.trim());
+    }
+  }
   const raw = Array.isArray(headerValue) ? headerValue.join(',') : String(headerValue);
   const target = stripWeakPrefix(etag.trim());
 
@@ -44,8 +67,42 @@ export function matchesIfNoneMatch(headerValue, etag) {
   return false;
 }
 
+const MS_PER_UTC_DAY = 86_400_000;
+
 function defaultUtcDate() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function buildHtmlHeaders(etag, rawLength, brLength, gzLength) {
+  const headers304 = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+  });
+  const headersRaw = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': rawLength,
+  });
+  const headersBr = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Encoding': 'br',
+    'Content-Length': brLength,
+  });
+  const headersGz = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Encoding': 'gzip',
+    'Content-Length': gzLength,
+  });
+  return { headers304, headersRaw, headersBr, headersGz };
 }
 
 /**
@@ -65,20 +122,43 @@ export function createSsrCache({
   coreBrotliQuality = 11,
   gzipLevel = 6,
 }) {
+  const useFastUtcClock = getUtcDate === defaultUtcDate;
   let activeDate = getUtcDate();
+  let nextMidnightMs = useFastUtcClock ? (Math.floor(Date.now() / MS_PER_UTC_DAY) + 1) * MS_PER_UTC_DAY : 0;
   const coreCache = new Map();
   const unknownCache = new Map();
   const inFlight = new Map();
 
+  function evictForDate(newDate) {
+    activeDate = newDate;
+    coreCache.clear();
+    unknownCache.clear();
+    inFlight.clear();
+  }
+
   function syncDate() {
+    if (useFastUtcClock) {
+      const now = Date.now();
+      if (now >= nextMidnightMs) {
+        nextMidnightMs = (Math.floor(now / MS_PER_UTC_DAY) + 1) * MS_PER_UTC_DAY;
+        const currentDate = defaultUtcDate();
+        if (currentDate !== activeDate) {
+          evictForDate(currentDate);
+        }
+      }
+      return activeDate;
+    }
+
     const currentDate = getUtcDate();
     if (currentDate !== activeDate) {
-      activeDate = currentDate;
-      coreCache.clear();
-      unknownCache.clear();
-      inFlight.clear();
+      evictForDate(currentDate);
     }
     return activeDate;
+  }
+
+  function getCoreSync(canonicalPath) {
+    syncDate();
+    return coreCache.get(canonicalPath) || null;
   }
 
   function getCached(canonicalPath) {
@@ -138,7 +218,14 @@ export function createSsrCache({
       gzipCompress(raw, { level: gzipLevel }),
     ]);
 
-    return { date: utcDate, raw, br, gz, etag };
+    const { headers304, headersRaw, headersBr, headersGz } = buildHtmlHeaders(
+      etag,
+      raw.length,
+      br.length,
+      gz.length,
+    );
+
+    return { date: utcDate, raw, br, gz, etag, headers304, headersRaw, headersBr, headersGz };
   }
 
   async function getOrRender(pathname) {
@@ -202,6 +289,7 @@ export function createSsrCache({
 
   return {
     getOrRender,
+    getCoreSync,
     warmRoutes,
     stats,
   };
@@ -212,29 +300,48 @@ export function createSsrCache({
  * (304 Not Modified), Vary: Accept-Encoding, Cache-Control: no-cache, and HEAD support.
  */
 export function sendCachedHtml(req, res, entry) {
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Vary', 'Accept-Encoding');
-  res.setHeader('ETag', entry.etag);
-
-  if (matchesIfNoneMatch(req.headers['if-none-match'], entry.etag)) {
-    res.statusCode = 304;
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, entry.etag)) {
+    res.writeHead(
+      304,
+      entry.headers304 || {
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Encoding',
+        ETag: entry.etag,
+      },
+    );
     res.end();
     return;
   }
 
   const encoding = negotiateEncoding(req.headers['accept-encoding']);
   let body = entry.raw;
-  if (encoding === 'br') {
+  let headers = entry.headersRaw;
+  if (encoding === 'br' && entry.br) {
     body = entry.br;
-    res.setHeader('Content-Encoding', 'br');
-  } else if (encoding === 'gzip') {
+    headers = entry.headersBr;
+  } else if (encoding === 'gzip' && entry.gz) {
     body = entry.gz;
-    res.setHeader('Content-Encoding', 'gzip');
+    headers = entry.headersGz;
   }
 
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Length', body.length);
+  if (headers) {
+    res.writeHead(200, headers);
+  } else {
+    const fallbackHeaders = {
+      'Cache-Control': 'no-cache',
+      Vary: 'Accept-Encoding',
+      ETag: entry.etag,
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': body.length,
+    };
+    if (body === entry.br) {
+      fallbackHeaders['Content-Encoding'] = 'br';
+    } else if (body === entry.gz) {
+      fallbackHeaders['Content-Encoding'] = 'gzip';
+    }
+    res.writeHead(200, fallbackHeaders);
+  }
 
   if (req.method === 'HEAD') {
     res.end();
