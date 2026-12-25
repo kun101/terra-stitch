@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import express from 'express';
 import { api } from '../../server/api.js';
+import { createCompressionMiddleware } from '../../server/compression.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../../server/data');
@@ -162,5 +165,179 @@ test('product API requests do not call fs.readFileSync or mutate cached catalog 
     assert.equal(afterDefault, beforeDefault, 'Default catalog response must remain immutable across requests');
   } finally {
     fs.readFileSync = originalReadFileSync;
+  }
+});
+
+function rawRequest(urlBase, urlPath, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlPath, urlBase);
+    const req = http.request(url, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('static API endpoints serve precompressed br/gzip and raw identity with ETag, 304, and HEAD support', async () => {
+  const compressedPaths = [
+    '/api/products',
+    '/api/products?summary=1',
+    '/api/products/terracotta-vessel',
+    '/api/testimonials',
+  ];
+
+  for (const urlPath of compressedPaths) {
+    const rawRes = await rawRequest(baseUrl, urlPath, {
+      headers: { 'Accept-Encoding': 'identity' },
+    });
+    assert.equal(rawRes.status, 200, `Expected 200 raw for ${urlPath}`);
+    assert.equal(rawRes.headers['content-encoding'], undefined, `No Content-Encoding for raw ${urlPath}`);
+    assert.equal(rawRes.headers['cache-control'], 'public, max-age=60');
+    assert.match(rawRes.headers.vary || '', /accept-encoding/i);
+    assert.match(rawRes.headers.etag || '', /^W\/"/);
+    assert.equal(Number(rawRes.headers['content-length']), rawRes.body.length);
+
+    const brRes = await rawRequest(baseUrl, urlPath, {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
+    assert.equal(brRes.status, 200, `Expected 200 br for ${urlPath}`);
+    assert.equal(brRes.headers['content-encoding'], 'br');
+    assert.equal(brRes.headers['cache-control'], 'public, max-age=60');
+    assert.match(brRes.headers.vary || '', /accept-encoding/i);
+    assert.equal(brRes.headers.etag, rawRes.headers.etag);
+    assert.equal(Number(brRes.headers['content-length']), brRes.body.length);
+    assert.ok(zlib.brotliDecompressSync(brRes.body).equals(rawRes.body), `br payload mismatch for ${urlPath}`);
+
+    const gzRes = await rawRequest(baseUrl, urlPath, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(gzRes.status, 200, `Expected 200 gzip for ${urlPath}`);
+    assert.equal(gzRes.headers['content-encoding'], 'gzip');
+    assert.equal(gzRes.headers['cache-control'], 'public, max-age=60');
+    assert.match(gzRes.headers.vary || '', /accept-encoding/i);
+    assert.equal(gzRes.headers.etag, rawRes.headers.etag);
+    assert.equal(Number(gzRes.headers['content-length']), gzRes.body.length);
+    assert.ok(zlib.gunzipSync(gzRes.body).equals(rawRes.body), `gzip payload mismatch for ${urlPath}`);
+
+    if (urlPath === '/api/products') {
+      assert.ok(brRes.body.length < 70 * 1024, `br /api/products should be < 70 KB (got ${brRes.body.length})`);
+      assert.ok(gzRes.body.length < 70 * 1024, `gzip /api/products should be < 70 KB (got ${gzRes.body.length})`);
+    }
+
+    const notModified = await rawRequest(baseUrl, urlPath, {
+      headers: {
+        'Accept-Encoding': 'br, gzip',
+        'If-None-Match': rawRes.headers.etag,
+      },
+    });
+    assert.equal(notModified.status, 304, `Expected 304 for ${urlPath}`);
+    assert.equal(notModified.body.length, 0);
+  }
+
+  // /api/config is below the 1024-byte compression threshold: cached, raw UTF-8, supports 304
+  const configRes = await rawRequest(baseUrl, '/api/config', {
+    headers: { 'Accept-Encoding': 'br, gzip' },
+  });
+  assert.equal(configRes.status, 200);
+  assert.equal(configRes.headers['content-encoding'], undefined);
+  assert.equal(configRes.headers['cache-control'], 'public, max-age=60');
+  assert.match(configRes.headers.vary || '', /accept-encoding/i);
+  assert.match(configRes.headers.etag || '', /^W\/"/);
+  assert.equal(JSON.parse(configRes.body.toString('utf8')).promo.code, 'TERRA10');
+
+  const config304 = await rawRequest(baseUrl, '/api/config', {
+    headers: {
+      'Accept-Encoding': 'br, gzip',
+      'If-None-Match': configRes.headers.etag,
+    },
+  });
+  assert.equal(config304.status, 304);
+  assert.equal(config304.body.length, 0);
+
+  // HEAD /api/products omits Content-Encoding and returns an empty body
+  const headRes = await rawRequest(baseUrl, '/api/products', {
+    method: 'HEAD',
+    headers: { 'Accept-Encoding': 'br, gzip' },
+  });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers['content-encoding'], undefined);
+  assert.match(headRes.headers.vary || '', /accept-encoding/i);
+  assert.match(headRes.headers.etag || '', /^W\/"/);
+  assert.equal(headRes.body.length, 0);
+});
+
+test('createCompressionMiddleware takes synchronous passthrough for precompressed static API routes', async () => {
+  const syncResults = new Map();
+  const app = express();
+  app.use((req, res, next) => {
+    let endCalled = false;
+    const origEnd = res.end.bind(res);
+    res.end = function trackedEnd(...args) {
+      endCalled = true;
+      return origEnd(...args);
+    };
+    res.locals._wasSync = () => endCalled;
+    next();
+  });
+  app.use(createCompressionMiddleware());
+  app.use('/api', (req, res, next) => {
+    const wrappedEnd = res.end.bind(res);
+    res.end = function afterApiEnd(...args) {
+      const ret = wrappedEnd(...args);
+      syncResults.set(req.originalUrl, res.locals._wasSync());
+      return ret;
+    };
+    next();
+  });
+  app.use('/api', api);
+
+  const compServer = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const compBase = `http://127.0.0.1:${compServer.address().port}`;
+
+  try {
+    for (const urlPath of [
+      '/api/products',
+      '/api/products?summary=1',
+      '/api/products/terracotta-vessel',
+      '/api/testimonials',
+      '/api/config',
+    ]) {
+      const res = await rawRequest(compBase, urlPath, {
+        headers: { 'Accept-Encoding': 'br, gzip' },
+      });
+      assert.equal(res.status, 200, `Expected 200 for ${urlPath}`);
+      assert.equal(
+        syncResults.get(urlPath),
+        true,
+        `Expected synchronous passthrough (no async zlib) for ${urlPath}`,
+      );
+    }
+
+    // Filtered query is not precompressed and should still be compressed asynchronously by middleware
+    const filteredRes = await rawRequest(compBase, '/api/products?category=vases', {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
+    assert.equal(filteredRes.status, 200);
+    assert.equal(filteredRes.headers['content-encoding'], 'br');
+    assert.equal(
+      syncResults.get('/api/products?category=vases'),
+      false,
+      'Expected async runtime compression for filtered /api/products query',
+    );
+    const filteredJson = JSON.parse(zlib.brotliDecompressSync(filteredRes.body).toString('utf8'));
+    assert.ok(filteredJson.total > 0);
+  } finally {
+    await new Promise((resolve) => compServer.close(resolve));
   }
 });
