@@ -36,6 +36,7 @@ test.describe('inlined stylesheet and route LCP preloads', () => {
       expect(firstLink).toContain('type="image/avif"');
       expect(firstLink).toContain('fetchpriority="high"');
       expect(firstLink).toContain(route.expectedPreloadSubstring);
+      expect(firstLink).toContain('1000w');
 
       const firstLinkIndex = head.indexOf(firstLink);
       const firstScriptIndex = head.indexOf('<script');
@@ -59,6 +60,7 @@ test.describe('inlined stylesheet and route LCP preloads', () => {
 
     const productMainImg = html.match(/<img\b[^>]*class="[^"]*product-main-image[^"]*"[^>]*>/i);
     expect(productMainImg).toBeTruthy();
-    expect(productMainImg[0]).not.toMatch(/fetchpriority=/i);
+    expect(productMainImg[0]).toMatch(/fetchpriority="low"/i);
+    expect(productMainImg[0]).not.toMatch(/loading="lazy"/i);
   });
 });

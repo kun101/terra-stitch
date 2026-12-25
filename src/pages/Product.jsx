@@ -384,6 +384,7 @@ export default function Product() {
                 width={1400}
                 height={1400}
                 sizes="(max-width: 980px) 92vw, 560px"
+                fetchPriority="low"
               />
             </div>
             <div className="product-thumbs" aria-hidden="true">
