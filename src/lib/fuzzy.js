@@ -92,6 +92,10 @@ function getCatalogIndex(products) {
   return indexed;
 }
 
+export function warmCatalogIndex(products) {
+  getCatalogIndex(products);
+}
+
 export function correctionFor(rawQuery) {
   const query = String(rawQuery || '').toLowerCase().trim();
   if (query.length < 3) return { suggestion: '', corrected: '' };
@@ -125,12 +129,14 @@ export function buildRecommendationBoard(products, draft) {
 
   const scored = indexed.map((entry) => {
     const { product, lowerName, tags, priceLabel } = entry;
-    const recGrams =
-      entry.recGrams ??
-      (entry.recGrams = ngrams(
+    let { recGrams } = entry;
+    if (!recGrams) {
+      recGrams = ngrams(
         `${product.name || ''} ${product.shortDescription || ''} ${product.description || ''}`,
         4,
-      ));
+      );
+      entry.recGrams = recGrams;
+    }
     let score = 0;
 
     score += 12 / (1 + levenshtein(term, lowerName));
@@ -168,9 +174,13 @@ export function searchCatalog(products, rawQuery) {
       tokens: candidate.split(/\s+/).filter(Boolean),
     }));
 
-  const rows = indexed.map((entry) => {
-    const { product, lowerName, haystack, priceLabel, ratingLabel } = entry;
-    const descGrams = entry.descGrams ?? (entry.descGrams = ngrams(product.description || '', 4));
+  const scored = indexed.map((entry) => {
+    const { product, lowerName, haystack } = entry;
+    let { descGrams } = entry;
+    if (!descGrams) {
+      descGrams = ngrams(product.description || '', 4);
+      entry.descGrams = descGrams;
+    }
     let score = 0;
 
     for (let c = 0; c < searchCandidates.length; c += 1) {
@@ -186,11 +196,11 @@ export function searchCatalog(products, rawQuery) {
     score += diceCoefficient(queryGrams, descGrams) * 20;
     score += product.rating * 0.4;
 
-    return { ...product, _score: score, priceLabel, ratingLabel };
+    return { product, score };
   });
 
-  const filtered = rows.filter((row) => row._score >= 14);
-  filtered.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
+  const filtered = scored.filter((entry) => entry.score >= 14);
+  filtered.sort((a, b) => b.score - a.score || a.product.slug.localeCompare(b.product.slug));
 
-  return { rows: filtered, suggestion };
+  return { rows: filtered.map((entry) => entry.product), suggestion };
 }

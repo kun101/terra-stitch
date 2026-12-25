@@ -1,28 +1,32 @@
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
 import { IconSprite } from './components/Icon.jsx';
 import PromoBanner from './components/PromoBanner.jsx';
 import ScrollToTop from './components/ScrollToTop.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
 import SiteHeader from './components/SiteHeader.jsx';
 import { StoreProvider } from './context/StoreContext.jsx';
+import { useMatchedRoute } from './lib/router.jsx';
 
-const LazyCart = lazy(() => import('./pages/Cart.jsx'));
-const LazyHome = lazy(() => import('./pages/Home.jsx'));
-const LazyNotFound = lazy(() => import('./pages/NotFound.jsx'));
-const LazyProduct = lazy(() => import('./pages/Product.jsx'));
-const LazyShop = lazy(() => import('./pages/Shop.jsx'));
+export const PAGE_LOADERS = {
+  Cart: () => import('./pages/Cart.jsx'),
+  Home: () => import('./pages/Home.jsx'),
+  NotFound: () => import('./pages/NotFound.jsx'),
+  Product: () => import('./pages/Product.jsx'),
+  Shop: () => import('./pages/Shop.jsx'),
+};
 
-const DEFAULT_PAGES = {
-  Cart: LazyCart,
-  Home: LazyHome,
-  NotFound: LazyNotFound,
-  Product: LazyProduct,
-  Shop: LazyShop,
+export const DEFAULT_PAGES = {
+  Cart: lazy(PAGE_LOADERS.Cart),
+  Home: lazy(PAGE_LOADERS.Home),
+  NotFound: lazy(PAGE_LOADERS.NotFound),
+  Product: lazy(PAGE_LOADERS.Product),
+  Shop: lazy(PAGE_LOADERS.Shop),
 };
 
 export default function App({ initialData = null, pages = DEFAULT_PAGES }) {
-  const { Cart, Home, NotFound, Product, Shop } = pages;
+  const route = useMatchedRoute();
+  const Page = pages[route] || pages.NotFound;
+
   return (
     <StoreProvider initialData={initialData}>
       <IconSprite />
@@ -31,13 +35,7 @@ export default function App({ initialData = null, pages = DEFAULT_PAGES }) {
       <SiteHeader />
       <main id="main">
         <Suspense fallback={<div className="route-fallback" aria-busy="true" />}>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/shop" element={<Shop />} />
-            <Route path="/product/:slug" element={<Product />} />
-            <Route path="/cart" element={<Cart />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <Page />
         </Suspense>
       </main>
       <SiteFooter />

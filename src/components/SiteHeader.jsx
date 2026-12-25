@@ -1,4 +1,4 @@
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink } from '../lib/router.jsx';
 import { useCart } from '../context/StoreContext.jsx';
 import Icon from './Icon.jsx';
 import ResponsiveImage from './ResponsiveImage.jsx';

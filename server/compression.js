@@ -20,6 +20,62 @@ export function negotiateEncoding(acceptEncodingHeader) {
     return null;
   }
 
+  // Fast path for the most common Accept-Encoding header values (zero allocations)
+  switch (acceptEncodingHeader) {
+    case 'gzip, deflate, br, zstd':
+    case 'gzip, deflate, br':
+    case 'br, gzip':
+    case 'br, gzip, deflate':
+    case 'br':
+      return 'br';
+    case 'gzip, deflate':
+    case 'gzip':
+    case 'x-gzip':
+      return 'gzip';
+    case 'identity':
+      return null;
+  }
+
+  // Zero-allocation scanner when no q-values (;) or wildcards (*) are present
+  if (acceptEncodingHeader.indexOf(';') === -1 && acceptEncodingHeader.indexOf('*') === -1) {
+    const len = acceptEncodingHeader.length;
+    let hasGzip = false;
+    let start = 0;
+
+    while (start < len) {
+      let comma = acceptEncodingHeader.indexOf(',', start);
+      if (comma === -1) comma = len;
+
+      let tokenStart = start;
+      let tokenEnd = comma;
+      while (tokenStart < tokenEnd && acceptEncodingHeader.charCodeAt(tokenStart) <= 32) {
+        tokenStart += 1;
+      }
+      while (tokenEnd > tokenStart && acceptEncodingHeader.charCodeAt(tokenEnd - 1) <= 32) {
+        tokenEnd -= 1;
+      }
+
+      const tokenLen = tokenEnd - tokenStart;
+      if (tokenLen === 2) {
+        const c0 = acceptEncodingHeader.charCodeAt(tokenStart) | 32;
+        const c1 = acceptEncodingHeader.charCodeAt(tokenStart + 1) | 32;
+        if (c0 === 98 && c1 === 114) {
+          // 'br'
+          return 'br';
+        }
+      } else if (tokenLen === 4 || tokenLen === 6) {
+        const token = acceptEncodingHeader.slice(tokenStart, tokenEnd).toLowerCase();
+        if (token === 'gzip' || token === 'x-gzip') {
+          hasGzip = true;
+        }
+      }
+
+      start = comma + 1;
+    }
+
+    return hasGzip ? 'gzip' : null;
+  }
+
   let brQ = 0;
   let gzQ = 0;
   let wildcardQ = -1;
