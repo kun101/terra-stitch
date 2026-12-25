@@ -1,5 +1,5 @@
 import { createContext, useContext, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from '../lib/router.jsx';
 import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';

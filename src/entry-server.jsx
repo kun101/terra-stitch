@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { StaticRouter } from 'react-router-dom';
+import { StaticRouter } from './lib/router.jsx';
 import App from './App.jsx';
 import Cart from './pages/Cart.jsx';
 import Home from './pages/Home.jsx';

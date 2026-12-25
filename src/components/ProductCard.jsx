@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from '../lib/router.jsx';
 import { formatPrice } from '../lib/api.js';
 import ResponsiveImage from './ResponsiveImage.jsx';
 import Stars from './Stars.jsx';
