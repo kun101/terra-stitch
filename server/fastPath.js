@@ -41,11 +41,33 @@ export function createFastPathDispatcher({
       return false;
     }
 
-    // Fast path for exact root '/'
+    // Fast path for exact matches on the hottest routes
     if (url === '/') {
       const entry = ssrCache.getCoreSync('/');
       if (!entry) return false;
       sendCachedHtml(req, res, entry);
+      return true;
+    }
+
+    if (url === '/api/products') {
+      sendCachedResponse(req, res, getCachedProductsResponse());
+      return true;
+    }
+
+    if (url === '/shop') {
+      const entry = ssrCache.getCoreSync('/shop');
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
+    }
+
+    if (url === '/api/config') {
+      sendCachedResponse(req, res, getCachedConfigResponse());
+      return true;
+    }
+
+    if (url === '/api/testimonials') {
+      sendCachedResponse(req, res, getCachedTestimonialsResponse());
       return true;
     }
 
