@@ -7,7 +7,8 @@ export const PROMO_STORAGE_KEY = 'store-promo-dismissed';
 const ConfigContext = createContext(null);
 const PromoContext = createContext(null);
 const CatalogContext = createContext(null);
-const CartContext = createContext(null);
+const CartStateContext = createContext(null);
+const CartActionsContext = createContext(null);
 
 function readStoredCart() {
   if (typeof window === 'undefined') return [];
@@ -188,25 +189,33 @@ export function StoreProvider({ children, initialData = null }) {
     [catalog, catalogComplete, status, error, ensureCatalog, initialData],
   );
 
-  const cartValue = useMemo(() => {
+  const cartStateValue = useMemo(() => {
     const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
     const cartSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
     return {
       cart,
       cartCount,
       cartSubtotal,
+    };
+  }, [cart]);
+
+  const cartActionsValue = useMemo(
+    () => ({
       addToCart,
       updateQuantity,
       removeItem,
       clearCart,
-    };
-  }, [cart, addToCart, updateQuantity, removeItem, clearCart]);
+    }),
+    [addToCart, updateQuantity, removeItem, clearCart],
+  );
 
   return (
     <ConfigContext.Provider value={configValue}>
       <PromoContext.Provider value={promoValue}>
         <CatalogContext.Provider value={catalogValue}>
-          <CartContext.Provider value={cartValue}>{children}</CartContext.Provider>
+          <CartActionsContext.Provider value={cartActionsValue}>
+            <CartStateContext.Provider value={cartStateValue}>{children}</CartStateContext.Provider>
+          </CartActionsContext.Provider>
         </CatalogContext.Provider>
       </PromoContext.Provider>
     </ConfigContext.Provider>
@@ -231,10 +240,23 @@ export function useCatalog() {
   return value;
 }
 
-export function useCart() {
-  const value = useContext(CartContext);
-  if (!value) throw new Error('useCart must be used inside StoreProvider');
+export function useCartActions() {
+  const value = useContext(CartActionsContext);
+  if (!value) throw new Error('useCartActions must be used inside StoreProvider');
   return value;
+}
+
+export function useCart() {
+  const state = useContext(CartStateContext);
+  const actions = useContext(CartActionsContext);
+  if (!state || !actions) throw new Error('useCart must be used inside StoreProvider');
+  return useMemo(
+    () => ({
+      ...state,
+      ...actions,
+    }),
+    [state, actions],
+  );
 }
 
 export function useStore() {

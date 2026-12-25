@@ -3,7 +3,7 @@ import { Link, useParams } from '../lib/router.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
-import { useCart, useCatalog } from '../context/StoreContext.jsx';
+import { useCartActions, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
 
@@ -92,10 +92,193 @@ function computeDaysOwned(reviewDate, now) {
   return Math.floor((nowUtcDay - reviewUtcDay) / MS_PER_DAY);
 }
 
+function ProductPurchaseControls({ detail }) {
+  const { addToCart } = useCartActions();
+  const [selectedSize, setSelectedSize] = useState('S');
+  const [quantity, setQuantity] = useState(1);
+  const [flash, setFlash] = useState('');
+
+  const sizeInfo = detail.sizes.find((size) => size.code === selectedSize) || detail.sizes[0];
+  const unitPrice = detail.price + sizeInfo.priceDelta;
+
+  const handleSize = (code) => {
+    setSelectedSize(code);
+    const nextSize = detail.sizes.find((size) => size.code === code);
+    setFlash(nextSize ? `${nextSize.label} selected — ready to add.` : '');
+  };
+
+  const handleAddToCart = () => {
+    addToCart({
+      id: `${detail.slug}-${selectedSize}`,
+      slug: detail.slug,
+      name: detail.name,
+      image: detail.image,
+      size: selectedSize,
+      price: unitPrice,
+      quantity,
+    });
+
+    if (window.__tkAnalytics) {
+      window.__tkAnalytics.track('add_to_cart', {
+        slug: detail.slug,
+        name: detail.name,
+        size: selectedSize,
+        quantity,
+        price: unitPrice,
+      });
+    }
+    setFlash(`Added ${quantity} × ${detail.name} (${selectedSize}) to your basket.`);
+  };
+
+  return (
+    <>
+      <p className="product-price" data-testid="product-price">
+        {formatPrice(unitPrice)}
+        {detail.compareAtPrice ? <s>{formatPrice(detail.compareAtPrice)}</s> : null}
+      </p>
+      <p className="edition-line" data-testid="edition-sold">
+        Batch {detail.edition.batch} · {detail.edition.sold} of {detail.edition.total} sold
+      </p>
+      <div className="edition-meter" aria-hidden="true">
+        <span style={{ width: `${Math.round((detail.edition.sold / detail.edition.total) * 100)}%` }} />
+      </div>
+
+      <p className="product-description">{detail.description.split('\n\n')[0]}</p>
+      <p className="product-materials">
+        {detail.materials.clay} · {detail.materials.glaze} · {detail.materials.finish}
+      </p>
+
+      <div className="size-selector">
+        <div className="size-label-row">
+          <span>Size</span>
+          <span className="muted">{sizeInfo.label}</span>
+        </div>
+        <div className="size-options">
+          {detail.sizes.map((size) => (
+            <button
+              key={size.code}
+              type="button"
+              className={`size-option${selectedSize === size.code ? ' selected' : ''}`}
+              data-testid={`size-${size.code}`}
+              aria-pressed={selectedSize === size.code}
+              onClick={() => handleSize(size.code)}
+            >
+              <strong>{size.code}</strong>
+              <span>{size.priceDelta ? `+${formatPrice(size.priceDelta)}` : 'base'}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="buy-row">
+        <label className="quantity-field" htmlFor="quantity">
+          Qty
+          <input
+            id="quantity"
+            data-testid="quantity-input"
+            type="number"
+            min="1"
+            max="99"
+            value={quantity}
+            onChange={(event) => setQuantity(Math.max(1, Math.min(99, Number(event.target.value) || 1)))}
+          />
+        </label>
+        <button type="button" className="btn btn-clay add-to-cart" data-testid="add-to-cart" onClick={handleAddToCart}>
+          Add to basket — {formatPrice(unitPrice * quantity)}
+        </button>
+      </div>
+      <p className="buy-note" role="status">
+        {flash || 'Ships within 3–5 days · Free studio shipping over $75'}
+      </p>
+    </>
+  );
+}
+
+function ProductReviews({ reviews, rating, renderedAt }) {
+  const [showAllReviews, setShowAllReviews] = useState(false);
+  const [visibleReviewCount, setVisibleReviewCount] = useState(INITIAL_REVIEW_COUNT);
+
+  const reviewRows = useMemo(() => {
+    if (!reviews?.length) return [];
+    const now = renderedAt ? new Date(renderedAt) : new Date();
+    return reviews.map((review) => {
+      const reviewDate = parseLocalDate(review.date);
+      return {
+        ...review,
+        formattedDate: REVIEW_DATE_FORMATTER.format(reviewDate),
+        age: formatRelativeAge(reviewDate, now),
+        daysOwned: computeDaysOwned(reviewDate, now),
+      };
+    });
+  }, [reviews, renderedAt]);
+
+  useEffect(() => {
+    if (!showAllReviews || visibleReviewCount >= reviewRows.length) {
+      return undefined;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    let timeoutId = 0;
+
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        setVisibleReviewCount((count) => Math.min(reviewRows.length, count + REVIEW_BATCH_SIZE));
+      }, 0);
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [showAllReviews, visibleReviewCount, reviewRows.length]);
+
+  const visibleReviews = useMemo(
+    () => reviewRows.slice(0, visibleReviewCount),
+    [reviewRows, visibleReviewCount],
+  );
+
+  const handleShowAll = () => {
+    setShowAllReviews(true);
+  };
+
+  return (
+    <section className="reviews-section">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Studio notes from owners</p>
+          <h2>
+            Reviews <span className="review-total">({reviewRows.length})</span>
+          </h2>
+        </div>
+        <div className="review-summary">
+          <Stars rating={rating} />
+          <span>{rating.toFixed(1)} average</span>
+        </div>
+      </div>
+
+      <div className="review-list">
+        {visibleReviews.map((review) => (
+          <ReviewItem key={review.id} review={review} />
+        ))}
+      </div>
+
+      {!showAllReviews ? (
+        <button type="button" className="btn btn-outline" data-testid="show-all-reviews" onClick={handleShowAll}>
+          Show all {reviewRows.length} reviews
+        </button>
+      ) : (
+        <p className="reviews-expanded">Showing all {reviewRows.length} reviews for this piece.</p>
+      )}
+    </section>
+  );
+}
+
 export default function Product() {
   const { slug } = useParams();
   const { catalog, initialData } = useCatalog();
-  const { addToCart } = useCart();
   const hasInitialProductMatch = initialData?.productSlug === slug;
   const [detail, setDetail] = useState(() => (hasInitialProductMatch ? initialData.product : null));
   const [loadStatus, setLoadStatus] = useState(() => {
@@ -105,11 +288,6 @@ export default function Product() {
   const [loadError, setLoadError] = useState(() =>
     hasInitialProductMatch && !initialData.product ? { status: 404 } : null,
   );
-  const [selectedSize, setSelectedSize] = useState('S');
-  const [quantity, setQuantity] = useState(1);
-  const [showAllReviews, setShowAllReviews] = useState(false);
-  const [visibleReviewCount, setVisibleReviewCount] = useState(INITIAL_REVIEW_COUNT);
-  const [flash, setFlash] = useState('');
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const chartSectionRef = useRef(null);
@@ -125,11 +303,6 @@ export default function Product() {
     setLoadStatus('loading');
     setDetail(null);
     setLoadError(null);
-    setSelectedSize('S');
-    setQuantity(1);
-    setShowAllReviews(false);
-    setVisibleReviewCount(INITIAL_REVIEW_COUNT);
-    setFlash('');
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
     }
@@ -162,14 +335,35 @@ export default function Product() {
 
     let cancelled = false;
     let observer = null;
+    let idleId = null;
+    let timeoutId = null;
 
     const loadAndRenderChart = () => {
+      if (cancelled) return;
       import('../lib/priceChart.js')
         .then(({ renderPriceChart }) => {
           if (cancelled || canvasRef.current !== canvas) return;
           chartRef.current = renderPriceChart(canvas, chartRef.current, detail.priceHistory);
         })
         .catch(() => {});
+    };
+
+    const scheduleChartLoad = () => {
+      if (cancelled) return;
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(
+          () => {
+            idleId = null;
+            loadAndRenderChart();
+          },
+          { timeout: 200 },
+        );
+      } else {
+        timeoutId = window.setTimeout(() => {
+          timeoutId = null;
+          loadAndRenderChart();
+        }, 0);
+      }
     };
 
     if (chartRef.current && chartRef.current.canvas === canvas) {
@@ -182,10 +376,10 @@ export default function Product() {
           if (entries.some((entry) => entry.isIntersecting)) {
             observer?.disconnect();
             observer = null;
-            loadAndRenderChart();
+            scheduleChartLoad();
           }
         },
-        { rootMargin: '500px 0px' },
+        { rootMargin: '400px 0px' },
       );
       observer.observe(section);
     }
@@ -193,6 +387,12 @@ export default function Product() {
     return () => {
       cancelled = true;
       observer?.disconnect();
+      if (idleId !== null && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
     };
   }, [detail]);
 
@@ -204,49 +404,6 @@ export default function Product() {
       }
     },
     [],
-  );
-
-  const reviewRows = useMemo(() => {
-    const reviews = detail?.reviews;
-    if (!reviews?.length) return [];
-    const now = initialData?.renderedAt ? new Date(initialData.renderedAt) : new Date();
-    return reviews.map((review) => {
-      const reviewDate = parseLocalDate(review.date);
-      return {
-        ...review,
-        formattedDate: REVIEW_DATE_FORMATTER.format(reviewDate),
-        age: formatRelativeAge(reviewDate, now),
-        daysOwned: computeDaysOwned(reviewDate, now),
-      };
-    });
-  }, [detail?.reviews, initialData?.renderedAt]);
-
-  useEffect(() => {
-    if (!showAllReviews || visibleReviewCount >= reviewRows.length) {
-      return undefined;
-    }
-    let cancelled = false;
-    let rafId = 0;
-    let timeoutId = 0;
-
-    rafId = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      timeoutId = window.setTimeout(() => {
-        if (cancelled) return;
-        setVisibleReviewCount((count) => Math.min(reviewRows.length, count + REVIEW_BATCH_SIZE));
-      }, 0);
-    });
-
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timeoutId);
-    };
-  }, [showAllReviews, visibleReviewCount, reviewRows.length, slug]);
-
-  const visibleReviews = useMemo(
-    () => reviewRows.slice(0, visibleReviewCount),
-    [reviewRows, visibleReviewCount],
   );
 
   const hasInitialRelated =
@@ -298,44 +455,9 @@ export default function Product() {
     );
   }
 
-  const sizeInfo = detail.sizes.find((size) => size.code === selectedSize) || detail.sizes[0];
-  const unitPrice = detail.price + sizeInfo.priceDelta;
   const historyPrices = (detail.priceHistory || []).map((point) => point.price);
   const lowPrice = historyPrices.length ? Math.min(...historyPrices) : detail.price;
   const highPrice = historyPrices.length ? Math.max(...historyPrices) : detail.price;
-
-  const handleSize = (code) => {
-    setSelectedSize(code);
-    const nextSize = detail.sizes.find((size) => size.code === code);
-    setFlash(nextSize ? `${nextSize.label} selected — ready to add.` : '');
-  };
-
-  const handleAddToCart = () => {
-    addToCart({
-      id: `${detail.slug}-${selectedSize}`,
-      slug: detail.slug,
-      name: detail.name,
-      image: detail.image,
-      size: selectedSize,
-      price: unitPrice,
-      quantity,
-    });
-
-    if (window.__tkAnalytics) {
-      window.__tkAnalytics.track('add_to_cart', {
-        slug: detail.slug,
-        name: detail.name,
-        size: selectedSize,
-        quantity,
-        price: unitPrice,
-      });
-    }
-    setFlash(`Added ${quantity} × ${detail.name} (${selectedSize}) to your basket.`);
-  };
-
-  const handleShowAll = () => {
-    setShowAllReviews(true);
-  };
 
   return (
     <div className="product-page">
@@ -438,64 +560,7 @@ export default function Product() {
               <Stars rating={detail.rating} />
               <span className="rating-count">{detail.reviewCount} reviews</span>
             </div>
-            <p className="product-price" data-testid="product-price">
-              {formatPrice(unitPrice)}
-              {detail.compareAtPrice ? <s>{formatPrice(detail.compareAtPrice)}</s> : null}
-            </p>
-            <p className="edition-line" data-testid="edition-sold">
-              Batch {detail.edition.batch} · {detail.edition.sold} of {detail.edition.total} sold
-            </p>
-            <div className="edition-meter" aria-hidden="true">
-              <span style={{ width: `${Math.round((detail.edition.sold / detail.edition.total) * 100)}%` }} />
-            </div>
-
-            <p className="product-description">{detail.description.split('\n\n')[0]}</p>
-            <p className="product-materials">
-              {detail.materials.clay} · {detail.materials.glaze} · {detail.materials.finish}
-            </p>
-
-            <div className="size-selector">
-              <div className="size-label-row">
-                <span>Size</span>
-                <span className="muted">{sizeInfo.label}</span>
-              </div>
-              <div className="size-options">
-                {detail.sizes.map((size) => (
-                  <button
-                    key={size.code}
-                    type="button"
-                    className={`size-option${selectedSize === size.code ? ' selected' : ''}`}
-                    data-testid={`size-${size.code}`}
-                    aria-pressed={selectedSize === size.code}
-                    onClick={() => handleSize(size.code)}
-                  >
-                    <strong>{size.code}</strong>
-                    <span>{size.priceDelta ? `+${formatPrice(size.priceDelta)}` : 'base'}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="buy-row">
-              <label className="quantity-field" htmlFor="quantity">
-                Qty
-                <input
-                  id="quantity"
-                  data-testid="quantity-input"
-                  type="number"
-                  min="1"
-                  max="99"
-                  value={quantity}
-                  onChange={(event) => setQuantity(Math.max(1, Math.min(99, Number(event.target.value) || 1)))}
-                />
-              </label>
-              <button type="button" className="btn btn-clay add-to-cart" data-testid="add-to-cart" onClick={handleAddToCart}>
-                Add to basket — {formatPrice(unitPrice * quantity)}
-              </button>
-            </div>
-            <p className="buy-note" role="status">
-              {flash || 'Ships within 3–5 days · Free studio shipping over $75'}
-            </p>
+            <ProductPurchaseControls key={detail.slug} detail={detail} />
 
             <dl className="spec-list">
               <div>
@@ -560,34 +625,12 @@ export default function Product() {
           />
         </section>
 
-        <section className="reviews-section">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Studio notes from owners</p>
-              <h2>
-                Reviews <span className="review-total">({reviewRows.length})</span>
-              </h2>
-            </div>
-            <div className="review-summary">
-              <Stars rating={detail.rating} />
-              <span>{detail.rating.toFixed(1)} average</span>
-            </div>
-          </div>
-
-          <div className="review-list">
-            {visibleReviews.map((review) => (
-              <ReviewItem key={review.id} review={review} />
-            ))}
-          </div>
-
-          {!showAllReviews ? (
-            <button type="button" className="btn btn-outline" data-testid="show-all-reviews" onClick={handleShowAll}>
-              Show all {reviewRows.length} reviews
-            </button>
-          ) : (
-            <p className="reviews-expanded">Showing all {reviewRows.length} reviews for this piece.</p>
-          )}
-        </section>
+        <ProductReviews
+          key={detail.slug}
+          reviews={detail.reviews}
+          rating={detail.rating}
+          renderedAt={initialData?.renderedAt}
+        />
 
         <section className="related-section" data-testid="related-products">
           <div className="section-heading">
