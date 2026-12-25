@@ -31,19 +31,32 @@ test('buildRecommendationBoard scores products, formats prices, and runs without
   }
 });
 
-test('searchCatalog returns all products for empty query and strict subset for terracotta', () => {
+test('searchCatalog returns catalog directly for empty query and strict subset for terracotta', () => {
   assert.equal(typeof globalThis.document, 'undefined');
 
+  const catalogBySlug = new Map(catalog.map((product) => [product.slug, product]));
+
   const all = searchCatalog(catalog, '');
+  assert.equal(all.rows, catalog);
   assert.equal(all.rows.length, catalog.length);
   assert.equal(all.suggestion, '');
-  assert.match(all.rows[0].priceLabel, /^\$\d+\.\d{2}$/);
-  assert.match(all.rows[0].ratingLabel, /^\d+\.\d$/);
+  for (const row of all.rows) {
+    assert.strictEqual(row, catalogBySlug.get(row.slug));
+  }
+
+  const whitespace = searchCatalog(catalog, '   ');
+  assert.equal(whitespace.rows, catalog);
+  assert.equal(whitespace.suggestion, '');
+
+  assert.deepEqual(searchCatalog(null, ''), { rows: [], suggestion: '' });
 
   const terracotta = searchCatalog(catalog, 'terracotta');
   assert.ok(terracotta.rows.length > 0);
   assert.ok(terracotta.rows.length < catalog.length);
   assert.ok(terracotta.rows.some((row) => row.slug === 'terracotta-vessel'));
+  for (const row of terracotta.rows) {
+    assert.strictEqual(row, catalogBySlug.get(row.slug));
+  }
 });
 
 test('correctionFor and searchCatalog suggest vase for typo vaze', () => {

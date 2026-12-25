@@ -1,5 +1,5 @@
 import { createContext, useContext, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from '../lib/router.jsx';
 import Icon from '../components/Icon.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
@@ -267,22 +267,22 @@ export default function Home() {
 
   useEffect(() => {
     if (catalog.length === 0 || typeof window === 'undefined') return undefined;
-    if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') {
-      const idleId = window.requestIdleCallback(
-        () => {
-          warmCatalogIndex(catalog);
-        },
-        { timeout: 1500 },
-      );
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(() => {
+        warmCatalogIndex(catalog);
+      });
       return () => {
-        window.cancelIdleCallback(idleId);
+        if (typeof window.cancelIdleCallback === 'function') {
+          window.cancelIdleCallback(idleId);
+        }
       };
     }
-    const timerId = window.setTimeout(() => {
+
+    const timeoutId = window.setTimeout(() => {
       warmCatalogIndex(catalog);
-    }, 1);
+    }, 200);
     return () => {
-      window.clearTimeout(timerId);
+      window.clearTimeout(timeoutId);
     };
   }, [catalog]);
 
@@ -317,8 +317,8 @@ export default function Home() {
     [catalog],
   );
 
-  const slides = featured.length ? featured : catalog.slice(0, 5);
-  const newArrivals = newest.length ? newest : catalog.slice(0, 8);
+  const slides = useMemo(() => (featured.length ? featured : catalog.slice(0, 5)), [featured, catalog]);
+  const newArrivals = useMemo(() => (newest.length ? newest : catalog.slice(0, 8)), [newest, catalog]);
 
   return (
     <div className="home">
