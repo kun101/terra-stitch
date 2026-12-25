@@ -434,6 +434,7 @@ export default function Product() {
                   width={1600}
                   height={1200}
                   sizes="76px"
+                  widths={[200, 320]}
                   loading="lazy"
                   decoding="async"
                 />
