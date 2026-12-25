@@ -4,7 +4,7 @@ import { formatPrice } from '../lib/api.js';
 import ResponsiveImage from './ResponsiveImage.jsx';
 import Stars from './Stars.jsx';
 
-function ProductCard({ product, loading = 'lazy' }) {
+const ProductCard = memo(function ProductCard({ product, loading = 'lazy' }) {
   return (
     <Link
       to={`/product/${product.slug}`}
@@ -38,6 +38,6 @@ function ProductCard({ product, loading = 'lazy' }) {
       </div>
     </Link>
   );
-}
+});
 
-export default memo(ProductCard);
+export default ProductCard;

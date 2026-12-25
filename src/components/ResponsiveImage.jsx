@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../lib/responsiveImage.js';
 
-function ResponsiveImage({
+const ResponsiveImage = memo(function ResponsiveImage({
   src,
   alt,
   width,
@@ -41,6 +41,6 @@ function ResponsiveImage({
       {imgElement}
     </picture>
   );
-}
+});
 
-export default memo(ResponsiveImage);
+export default ResponsiveImage;
