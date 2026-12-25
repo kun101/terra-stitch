@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import Chart from 'chart.js/auto';
 import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import Stars from '../components/Stars.jsx';
@@ -87,6 +86,7 @@ export default function Product() {
   const [flash, setFlash] = useState('');
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
+  const chartSectionRef = useRef(null);
 
   useEffect(() => {
     if (detail && detail.slug === slug && loadStatus === 'ready') {
@@ -123,79 +123,50 @@ export default function Product() {
   }, [slug, initialData?.productSlug]);
 
   useEffect(() => {
-    if (!detail || !canvasRef.current) return undefined;
-    const history = detail.priceHistory || [];
-    const labels = history.map((point) => point.label);
-    const prices = history.map((point) => point.price);
-    const demand = history.map((point) => point.demand);
-
-    if (chartRef.current && chartRef.current.canvas !== canvasRef.current) {
-      chartRef.current.destroy();
-      chartRef.current = null;
+    const canvas = canvasRef.current;
+    const section = chartSectionRef.current;
+    if (!detail || !canvas || !section) {
+      if (chartRef.current) {
+        chartRef.current.destroy();
+        chartRef.current = null;
+      }
+      return undefined;
     }
 
-    if (!chartRef.current) {
-      chartRef.current = new Chart(canvasRef.current, {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [
-            {
-              label: 'Price (USD)',
-              data: prices,
-              borderColor: '#b4552d',
-              backgroundColor: 'rgba(180, 85, 45, 0.12)',
-              fill: true,
-              tension: 0.35,
-              pointRadius: 2,
-              borderWidth: 2,
-              yAxisID: 'y',
-            },
-            {
-              label: 'Demand index',
-              data: demand,
-              borderColor: '#7d8a6d',
-              borderDash: [5, 4],
-              tension: 0.35,
-              pointRadius: 0,
-              borderWidth: 2,
-              yAxisID: 'y1',
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: false,
-          interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true } },
-            tooltip: { backgroundColor: '#2f2a25', padding: 10 },
-          },
-          scales: {
-            x: { grid: { display: false }, ticks: { color: '#7b6f63' } },
-            y: {
-              beginAtZero: false,
-              ticks: { color: '#7b6f63', callback: (value) => `$${value}` },
-              grid: { color: 'rgba(123, 111, 99, 0.14)' },
-            },
-            y1: {
-              position: 'right',
-              beginAtZero: true,
-              max: 100,
-              ticks: { color: '#7b6f63' },
-              grid: { display: false },
-            },
-          },
-        },
-      });
+    let cancelled = false;
+    let observer = null;
+
+    const loadAndRenderChart = () => {
+      import('../lib/priceChart.js')
+        .then(({ renderPriceChart }) => {
+          if (cancelled || canvasRef.current !== canvas) return;
+          chartRef.current = renderPriceChart(canvas, chartRef.current, detail.priceHistory);
+        })
+        .catch(() => {});
+    };
+
+    if (chartRef.current && chartRef.current.canvas === canvas) {
+      loadAndRenderChart();
+    } else if (typeof IntersectionObserver === 'undefined') {
+      loadAndRenderChart();
     } else {
-      chartRef.current.data.labels = labels;
-      chartRef.current.data.datasets[0].data = prices;
-      chartRef.current.data.datasets[1].data = demand;
-      chartRef.current.update();
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer?.disconnect();
+            observer = null;
+            loadAndRenderChart();
+          }
+        },
+        { rootMargin: '200px 0px' },
+      );
+      observer.observe(section);
     }
-    return undefined;
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
   }, [detail]);
 
   useEffect(
@@ -494,7 +465,7 @@ export default function Product() {
           </div>
         </div>
 
-        <section className="chart-section">
+        <section className="chart-section" ref={chartSectionRef}>
           <div className="section-heading">
             <div>
               <p className="eyebrow">Past twelve months</p>
