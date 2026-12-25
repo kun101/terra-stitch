@@ -33,6 +33,13 @@ export async function apiPost(path, body) {
   return response.json();
 }
 
+const PRICE_FORMATTERS = new Map();
+
 export function formatPrice(value, currency = 'USD') {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
+  let formatter = PRICE_FORMATTERS.get(currency);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+    PRICE_FORMATTERS.set(currency, formatter);
+  }
+  return formatter.format(value);
 }

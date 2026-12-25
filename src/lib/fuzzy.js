@@ -92,6 +92,10 @@ function getCatalogIndex(products) {
   return indexed;
 }
 
+export function warmCatalogIndex(products) {
+  getCatalogIndex(products);
+}
+
 export function correctionFor(rawQuery) {
   const query = String(rawQuery || '').toLowerCase().trim();
   if (query.length < 3) return { suggestion: '', corrected: '' };
@@ -159,8 +163,8 @@ export function searchCatalog(products, rawQuery) {
       tokens: candidate.split(/\s+/).filter(Boolean),
     }));
 
-  const rows = indexed.map((entry) => {
-    const { product, lowerName, haystack, descGrams, priceLabel, ratingLabel } = entry;
+  const scored = indexed.map((entry) => {
+    const { product, lowerName, haystack, descGrams } = entry;
     let score = 0;
 
     for (let c = 0; c < searchCandidates.length; c += 1) {
@@ -176,11 +180,11 @@ export function searchCatalog(products, rawQuery) {
     score += diceCoefficient(queryGrams, descGrams) * 20;
     score += product.rating * 0.4;
 
-    return { ...product, _score: score, priceLabel, ratingLabel };
+    return { product, score };
   });
 
-  const filtered = term ? rows.filter((row) => row._score >= 14) : rows;
-  filtered.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
+  const filtered = term ? scored.filter((entry) => entry.score >= 14) : scored;
+  filtered.sort((a, b) => b.score - a.score || a.product.slug.localeCompare(b.product.slug));
 
-  return { rows: filtered, suggestion };
+  return { rows: filtered.map((entry) => entry.product), suggestion };
 }
