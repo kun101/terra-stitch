@@ -226,3 +226,48 @@ test('pre-indexed static middleware serves precompressed sidecars with zero fs.e
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('createSsrCache compresses core routes at coreBrotliQuality (11) and unknown routes at brotliQuality (6)', async () => {
+  const sampleHtml =
+    '<!doctype html><html><head><style>' +
+    Array.from({ length: 120 }, (_, i) => `.card-${i}{display:grid;gap:12px;color:#29221c;background:#fffdf8}`).join('') +
+    '</style></head><body>' +
+    Array.from({ length: 80 }, (_, i) => `<article class="card-${i}"><h3>Piece ${i}</h3><p>Hand-thrown stoneware vessel.</p></article>`).join('') +
+    '</body></html>';
+
+  const coreRoutes = new Set(['/']);
+  const cache = createSsrCache({
+    isCoreRoute: (p) => coreRoutes.has(p),
+    brotliQuality: 6,
+    coreBrotliQuality: 11,
+    async renderHtml() {
+      return sampleHtml;
+    },
+  });
+
+  const [coreEntry, unknownEntry] = await Promise.all([
+    cache.getOrRender('/'),
+    cache.getOrRender('/unknown-404'),
+  ]);
+
+  const rawBuf = Buffer.from(sampleHtml, 'utf8');
+  const expectedQ11 = zlib.brotliCompressSync(rawBuf, {
+    params: {
+      [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+      [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+      [zlib.constants.BROTLI_PARAM_SIZE_HINT]: rawBuf.length,
+    },
+  });
+  const expectedQ6 = zlib.brotliCompressSync(rawBuf, {
+    params: {
+      [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+      [zlib.constants.BROTLI_PARAM_QUALITY]: 6,
+      [zlib.constants.BROTLI_PARAM_SIZE_HINT]: rawBuf.length,
+    },
+  });
+
+  assert.equal(coreEntry.br.length, expectedQ11.length);
+  assert.equal(unknownEntry.br.length, expectedQ6.length);
+  assert.ok(coreEntry.br.length < unknownEntry.br.length, 'Expected brotli quality 11 to compress smaller than quality 6');
+});
+

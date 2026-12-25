@@ -52,6 +52,46 @@ function buildLcpPreloadTag(lcpImage) {
   return `<link rel="preload" href="${escapeAttr(lcpImage.src)}" as="image" fetchpriority="high" />`;
 }
 
+const INITIAL_REVIEW_COUNT = 5;
+
+function trimShopBootstrapProduct(product) {
+  const {
+    materials: _materials,
+    attributes: _attributes,
+    sizes: _sizes,
+    edition: _edition,
+    sku: _sku,
+    ratingCount: _ratingCount,
+    isPrimary: _isPrimary,
+    isNew: _isNew,
+    createdAt: _createdAt,
+    ...rest
+  } = product;
+  return rest;
+}
+
+function trimProductCardItem(product) {
+  return {
+    slug: product.slug,
+    name: product.name,
+    categoryLabel: product.categoryLabel,
+    image: product.image,
+    badge: product.badge,
+    rating: product.rating,
+    price: product.price,
+    compareAtPrice: product.compareAtPrice ?? null,
+  };
+}
+
+function trimProductBootstrapPayload(product) {
+  if (!product) return null;
+  const { related: _related, reviews, ...rest } = product;
+  return {
+    ...rest,
+    reviews: Array.isArray(reviews) ? reviews.slice(0, INITIAL_REVIEW_COUNT) : [],
+  };
+}
+
 function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0, 10)) {
   const config = getConfig();
   const renderedAt = `${utcDate}T00:00:00.000Z`;
@@ -80,7 +120,7 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
       routeEntry: 'src/pages/Shop.jsx',
       initialData: {
         config,
-        catalog: getCatalogSummary(),
+        catalog: getCatalogSummary().map(trimShopBootstrapProduct),
         catalogComplete: true,
         renderedAt,
       },
@@ -106,8 +146,8 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
       initialData: {
         config,
         productSlug: slug,
-        product,
-        productRelated: product ? getProductRelated(slug) : [],
+        product: trimProductBootstrapPayload(product),
+        productRelated: product ? getProductRelated(slug).map(trimProductCardItem) : [],
         renderedAt,
       },
       lcpImage: product
@@ -169,6 +209,8 @@ function getHtmlTemplate() {
 
 let cachedManifest = undefined;
 const routeModulePreloadCache = new Map();
+const cssFileContentCache = new Map();
+const routeInlineStyleCache = new Map();
 
 function getClientManifest() {
   if (cachedManifest !== undefined) return cachedManifest;
@@ -223,6 +265,83 @@ function buildRouteModulePreloadTags(routeEntry) {
   return tags;
 }
 
+function readDistCssFile(relFile) {
+  const normalized = String(relFile || '').replace(/^\/+/, '');
+  if (!normalized) return '';
+  if (cssFileContentCache.has(normalized)) {
+    return cssFileContentCache.get(normalized);
+  }
+  const fullPath = path.join(DIST, normalized);
+  if (!fs.existsSync(fullPath)) {
+    cssFileContentCache.set(normalized, '');
+    return '';
+  }
+  const content = fs.readFileSync(fullPath, 'utf8').trim();
+  cssFileContentCache.set(normalized, content);
+  return content;
+}
+
+function collectManifestCssFiles(manifest, entryKeys) {
+  const visitedChunks = new Set();
+  const seenCss = new Set();
+  const cssFiles = [];
+
+  function collect(key) {
+    if (!key || visitedChunks.has(key)) return;
+    visitedChunks.add(key);
+    const chunk = manifest[key];
+    if (!chunk) return;
+    if (Array.isArray(chunk.imports)) {
+      for (const importedKey of chunk.imports) {
+        collect(importedKey);
+      }
+    }
+    if (Array.isArray(chunk.css)) {
+      for (const cssFile of chunk.css) {
+        if (!seenCss.has(cssFile)) {
+          seenCss.add(cssFile);
+          cssFiles.push(cssFile);
+        }
+      }
+    }
+  }
+
+  for (const key of entryKeys) {
+    collect(key);
+  }
+
+  return cssFiles;
+}
+
+function getRouteInlineCssInfo(routeEntry) {
+  const cacheKey = routeEntry || '__base__';
+  if (routeInlineStyleCache.has(cacheKey)) {
+    return routeInlineStyleCache.get(cacheKey);
+  }
+  const manifest = getClientManifest();
+  if (!manifest) {
+    return { tag: '', routeCssFile: null };
+  }
+
+  const baseCssFiles = collectManifestCssFiles(manifest, ['index.html']);
+  const routeOnlyCssFiles =
+    routeEntry && manifest[routeEntry]
+      ? collectManifestCssFiles(manifest, [routeEntry]).filter((file) => !baseCssFiles.includes(file))
+      : [];
+  const allCssFiles = [...baseCssFiles, ...routeOnlyCssFiles];
+  const combined = allCssFiles.map(readDistCssFile).filter(Boolean).join('');
+  const info = {
+    tag: combined ? `<style>${combined.replace(/<\/style/gi, '<\\/style')}</style>` : '',
+    routeCssFile: routeOnlyCssFiles[0] || null,
+  };
+  routeInlineStyleCache.set(cacheKey, info);
+  return info;
+}
+
+function buildRouteInlineStyleTag(routeEntry) {
+  return getRouteInlineCssInfo(routeEntry).tag;
+}
+
 const app = express();
 app.disable('x-powered-by');
 
@@ -253,6 +372,8 @@ const CORE_SSR_ROUTE_SET = new Set(CORE_SSR_ROUTES);
 const ssrCache = createSsrCache({
   isCoreRoute: (canonicalPath) => CORE_SSR_ROUTE_SET.has(canonicalPath),
   maxUnknownEntries: 64,
+  brotliQuality: 6,
+  coreBrotliQuality: 11,
   async renderHtml(canonicalPath, utcDate) {
     const template = getHtmlTemplate();
     if (!template) return null;
@@ -261,14 +382,23 @@ const ssrCache = createSsrCache({
     if (!render) return null;
 
     const { routeEntry, initialData, lcpImage } = buildRouteContext(canonicalPath, utcDate);
+    const { tag: inlineStyleTag, routeCssFile } = getRouteInlineCssInfo(routeEntry);
+    if (routeCssFile) {
+      initialData.inlinedCss = routeCssFile;
+    }
     const appHtml = await render(canonicalPath, initialData);
-    const headHints = [buildLcpPreloadTag(lcpImage), buildRouteModulePreloadTags(routeEntry)]
+    const headHints = [
+      buildLcpPreloadTag(lcpImage),
+      buildRouteModulePreloadTags(routeEntry),
+      template.includes('<!--ssr-style-->') ? '' : inlineStyleTag,
+    ]
       .filter(Boolean)
       .join('\n    ');
     const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
 
     return template
       .replace('<!--ssr-head-->', headHints)
+      .replace('<!--ssr-style-->', inlineStyleTag)
       .replace('<!--ssr-html-->', appHtml)
       .replace('<!--ssr-data-->', bootstrapScript);
   },
@@ -309,14 +439,14 @@ app.use(async (req, res, next) => {
     const entry = await ssrCache.getOrRender(req.path);
     if (!entry) {
       res.setHeader('Cache-Control', 'no-cache');
-      res.status(200).type('text/html; charset=utf-8').send(template);
+      res.status(200).type('text/html; charset=utf-8').send(template.replace('<!--ssr-style-->', buildRouteInlineStyleTag(null)));
       return;
     }
     sendCachedHtml(req, res, entry);
   } catch (err) {
     console.error('[terra] SSR render failed, falling back to SPA shell', err);
     res.setHeader('Cache-Control', 'no-cache');
-    res.status(200).type('text/html; charset=utf-8').send(template);
+    res.status(200).type('text/html; charset=utf-8').send(template.replace('<!--ssr-style-->', buildRouteInlineStyleTag(null)));
   }
 });
 

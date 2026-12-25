@@ -62,6 +62,7 @@ export function createSsrCache({
   getUtcDate = defaultUtcDate,
   maxUnknownEntries = 64,
   brotliQuality = 6,
+  coreBrotliQuality = 11,
   gzipLevel = 6,
 }) {
   let activeDate = getUtcDate();
@@ -123,12 +124,13 @@ export function createSsrCache({
 
     const raw = Buffer.isBuffer(html) ? html : Buffer.from(html, 'utf8');
     const etag = computeWeakEtag(raw);
+    const quality = isCoreRoute(canonicalPath) ? coreBrotliQuality : brotliQuality;
 
     const [br, gz] = await Promise.all([
       brotliCompress(raw, {
         params: {
           [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-          [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
+          [zlib.constants.BROTLI_PARAM_QUALITY]: quality,
           [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length,
         },
       }),

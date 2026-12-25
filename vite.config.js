@@ -1,34 +1,65 @@
-import { defineConfig } from 'vite';
+import { defineConfig, minifySync } from 'vite';
 import react from '@vitejs/plugin-react';
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function inlineCssPlugin() {
+function htmlOptimizePlugin() {
   return {
-    name: 'inline-css',
+    name: 'html-optimize',
     apply: 'build',
+    enforce: 'post',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        for (const asset of Object.values(bundle)) {
+          if (asset.type !== 'chunk' || !asset.code.includes('__vite__mapDeps')) continue;
+          asset.code = asset.code.replace(
+            /=>\s*i\.map\(\s*i\s*=>\s*d\[i\]\s*\)/,
+            '=>i.map(i=>d[i]).filter(f=>!(window.__INITIAL_DATA__&&window.__INITIAL_DATA__.inlinedCss===f))',
+          );
+        }
+      },
+    },
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
-        const bundle = ctx?.bundle;
-        if (!bundle) return html;
-
         let output = html;
-        for (const [fileName, asset] of Object.entries(bundle)) {
-          if (asset.type !== 'asset' || !fileName.endsWith('.css')) continue;
-          const css = (typeof asset.source === 'string' ? asset.source : Buffer.from(asset.source).toString('utf8')).trim();
-          const escapedName = escapeRegExp(fileName);
-          const linkPattern = new RegExp(
-            `<link\\b[^>]*\\b(?:rel=["']stylesheet["'][^>]*\\bhref=["']\\/?${escapedName}["']|href=["']\\/?${escapedName}["'][^>]*\\brel=["']stylesheet["'])[^>]*\\/?>`,
-            'i',
-          );
-          if (linkPattern.test(output)) {
-            const safeCss = css.replace(/<\/style/gi, '<\\/style');
-            output = output.replace(linkPattern, () => `<style>${safeCss}</style>`);
+
+        // Replace entry stylesheet <link> tag with <!--ssr-style-->; server/index.js inlines shared base + active route CSS per SSR request.
+        const bundle = ctx?.bundle;
+        if (bundle) {
+          let replacedStyle = false;
+          for (const [fileName, asset] of Object.entries(bundle)) {
+            if (asset.type !== 'asset' || !fileName.endsWith('.css')) continue;
+            const escapedName = escapeRegExp(fileName);
+            const linkPattern = new RegExp(
+              `<link\\b[^>]*\\b(?:rel=["']stylesheet["'][^>]*\\bhref=["']\\/?${escapedName}["']|href=["']\\/?${escapedName}["'][^>]*\\brel=["']stylesheet["'])[^>]*\\/?>`,
+              'gi',
+            );
+            if (linkPattern.test(output)) {
+              output = output.replace(linkPattern, () => {
+                if (replacedStyle) return '';
+                replacedStyle = true;
+                return '<!--ssr-style-->';
+              });
+            }
           }
         }
+
+        // Minify inline classic <script> blocks (such as the vendor loader in index.html).
+        output = output.replace(/<script>([\s\S]*?)<\/script>/gi, (match, code) => {
+          const trimmed = code.trim();
+          if (!trimmed) return match;
+          const result = minifySync('inline-vendor-loader.js', trimmed);
+          if (result.errors?.length || !result.code) {
+            return match;
+          }
+          const safeCode = result.code.trim().replace(/<\/script/gi, '<\\/script');
+          return `<script>${safeCode}</script>`;
+        });
+
         return output;
       },
     },
@@ -36,7 +67,7 @@ function inlineCssPlugin() {
 }
 
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: isSsrBuild ? [react()] : [react(), inlineCssPlugin()],
+  plugins: isSsrBuild ? [react()] : [react(), htmlOptimizePlugin()],
   build: {
     outDir: isSsrBuild ? 'dist-server' : 'dist',
     copyPublicDir: !isSsrBuild,

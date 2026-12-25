@@ -5,6 +5,7 @@ import ProductCard from '../components/ProductCard.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useCatalog, useConfig } from '../context/StoreContext.jsx';
 import { searchCatalog } from '../lib/fuzzy.js';
+import '../styles/shop.css';
 
 const CATEGORY_FILTERS = [
   { id: 'all', label: 'All pieces', testId: 'category-all' },

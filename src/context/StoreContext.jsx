@@ -31,6 +31,8 @@ function readStoredPromoDismissed() {
 export function StoreProvider({ children, initialData = null }) {
   const hasInitialCatalog = Array.isArray(initialData?.catalog);
   const isInitialCatalogComplete = hasInitialCatalog && initialData?.catalogComplete !== false;
+  const isInitialCatalogFull =
+    isInitialCatalogComplete && initialData.catalog.every((product) => Boolean(product && product.edition));
 
   const [config, setConfig] = useState(() => initialData?.config || null);
   const [catalog, setCatalog] = useState(() => (hasInitialCatalog ? initialData.catalog : []));
@@ -43,6 +45,7 @@ export function StoreProvider({ children, initialData = null }) {
 
   const mountedRef = useRef(true);
   const catalogCompleteRef = useRef(isInitialCatalogComplete);
+  const catalogFullRef = useRef(isInitialCatalogFull);
   const catalogPromiseRef = useRef(null);
 
   useEffect(() => {
@@ -85,8 +88,8 @@ export function StoreProvider({ children, initialData = null }) {
     }
   }, [cart, cartLoaded]);
 
-  const ensureCatalog = useCallback(() => {
-    if (catalogCompleteRef.current) {
+  const ensureCatalog = useCallback(({ full = false } = {}) => {
+    if (catalogCompleteRef.current && (!full || catalogFullRef.current)) {
       return Promise.resolve();
     }
     if (catalogPromiseRef.current) {
@@ -99,6 +102,7 @@ export function StoreProvider({ children, initialData = null }) {
     const request = apiGet('/api/products?summary=1')
       .then((productsPayload) => {
         catalogCompleteRef.current = true;
+        catalogFullRef.current = true;
         catalogPromiseRef.current = null;
         if (!mountedRef.current) return;
         setCatalog(productsPayload.products || []);

@@ -6,6 +6,7 @@ import Stars from '../components/Stars.jsx';
 import { useCart, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+import '../styles/product.css';
 
 const CATEGORY_LABELS = {
   vases: 'Vases',
@@ -111,6 +112,12 @@ export default function Product() {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const chartSectionRef = useRef(null);
+  const activeSlugRef = useRef(slug);
+  const reviewsFetchSlugRef = useRef(null);
+
+  useEffect(() => {
+    activeSlugRef.current = slug;
+  }, [slug]);
 
   useEffect(() => {
     if (detail && detail.slug === slug && loadStatus === 'ready') {
@@ -127,6 +134,7 @@ export default function Product() {
     setQuantity(1);
     setShowAllReviews(false);
     setVisibleReviewCount(INITIAL_REVIEW_COUNT);
+    reviewsFetchSlugRef.current = null;
     setFlash('');
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
@@ -192,7 +200,7 @@ export default function Product() {
       cancelled = true;
       observer?.disconnect();
     };
-  }, [detail]);
+  }, [detail?.slug, detail?.priceHistory]);
 
   useEffect(
     () => () => {
@@ -331,8 +339,33 @@ export default function Product() {
     setFlash(`Added ${quantity} × ${detail.name} (${selectedSize}) to your basket.`);
   };
 
+  const totalReviewCount = Math.max(detail.reviewCount ?? 0, reviewRows.length);
+
   const handleShowAll = () => {
     setShowAllReviews(true);
+    if ((detail.reviews?.length || 0) >= totalReviewCount) {
+      return;
+    }
+    if (reviewsFetchSlugRef.current === slug) {
+      return;
+    }
+    reviewsFetchSlugRef.current = slug;
+    apiGet(`/api/products/${slug}`)
+      .then((payload) => {
+        if (activeSlugRef.current !== slug) return;
+        if (Array.isArray(payload?.reviews)) {
+          setDetail((current) =>
+            current && current.slug === slug
+              ? { ...current, reviews: payload.reviews, reviewCount: payload.reviewCount ?? current.reviewCount }
+              : current,
+          );
+        }
+      })
+      .catch(() => {
+        if (reviewsFetchSlugRef.current === slug) {
+          reviewsFetchSlugRef.current = null;
+        }
+      });
   };
 
   return (
@@ -563,7 +596,7 @@ export default function Product() {
             <div>
               <p className="eyebrow">Studio notes from owners</p>
               <h2>
-                Reviews <span className="review-total">({reviewRows.length})</span>
+                Reviews <span className="review-total">({totalReviewCount})</span>
               </h2>
             </div>
             <div className="review-summary">
@@ -580,10 +613,10 @@ export default function Product() {
 
           {!showAllReviews ? (
             <button type="button" className="btn btn-outline" data-testid="show-all-reviews" onClick={handleShowAll}>
-              Show all {reviewRows.length} reviews
+              Show all {totalReviewCount} reviews
             </button>
           ) : (
-            <p className="reviews-expanded">Showing all {reviewRows.length} reviews for this piece.</p>
+            <p className="reviews-expanded">Showing all {totalReviewCount} reviews for this piece.</p>
           )}
         </section>
 
