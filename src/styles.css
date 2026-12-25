@@ -148,6 +148,10 @@ picture {
   display: contents;
 }
 
+picture > source {
+  display: none;
+}
+
 img,
 svg {
   vertical-align: middle;
