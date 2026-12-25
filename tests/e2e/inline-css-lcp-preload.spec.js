@@ -59,6 +59,7 @@ test.describe('inlined stylesheet and route LCP preloads', () => {
 
     const productMainImg = html.match(/<img\b[^>]*class="[^"]*product-main-image[^"]*"[^>]*>/i);
     expect(productMainImg).toBeTruthy();
-    expect(productMainImg[0]).not.toMatch(/fetchpriority=/i);
+    expect(productMainImg[0]).toMatch(/fetchpriority="low"/i);
+    expect(productMainImg[0]).not.toMatch(/loading="lazy"/i);
   });
 });

@@ -23,6 +23,7 @@ test.describe('responsive image widths, logo optimization, and deferred carousel
       expect(html.includes(`srcSet="${preloadSrcSet}"`) || html.includes(`srcset="${preloadSrcSet}"`)).toBeTruthy();
       expect(preloadSrcSet).toContain('-200w.avif 200w');
       expect(preloadSrcSet).toContain('-520w.avif 520w');
+      expect(preloadSrcSet).toContain('-1000w.avif 1000w');
     }
   });
 

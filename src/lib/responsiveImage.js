@@ -1,4 +1,4 @@
-export const RESPONSIVE_WIDTHS = [200, 320, 520, 800, 1200, 1600];
+export const RESPONSIVE_WIDTHS = [200, 320, 520, 800, 1000, 1200, 1600];
 
 export function getResponsiveWidths(naturalWidth) {
   const numericWidth = Number(naturalWidth);
