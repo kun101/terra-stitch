@@ -1,9 +1,14 @@
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import {
   api,
+  getCachedConfigResponse,
+  getCachedProductDetailResponse,
+  getCachedProductsResponse,
+  getCachedTestimonialsResponse,
   getCatalogSummary,
   getConfig,
   getHomeCatalogSummary,
@@ -12,6 +17,7 @@ import {
   getProductRelated,
   getTestimonials,
 } from './api.js';
+import { createFastPathDispatcher } from './fastPath.js';
 import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 import {
   buildDistIndex,
@@ -228,9 +234,6 @@ app.disable('x-powered-by');
 
 app.use(createCompressionMiddleware());
 
-app.use(express.json({ limit: '256kb' }));
-app.use(express.urlencoded({ extended: false }));
-
 app.get('/healthz', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, uptime: process.uptime() });
@@ -361,7 +364,22 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
+const fastPath = createFastPathDispatcher({
+  ssrCache,
+  getCachedProductsResponse,
+  getCachedProductDetailResponse,
+  getCachedConfigResponse,
+  getCachedTestimonialsResponse,
+});
+
+const server = http.createServer((req, res) => {
+  if (fastPath(req, res)) {
+    return;
+  }
+  app(req, res);
+});
+
+server.listen(PORT, () => {
   console.log(`[terra] Terra & Kiln listening on http://localhost:${PORT}`);
   // Pre-warm core SSR routes asynchronously without blocking startup
   ssrCache.warmRoutes(CORE_SSR_ROUTES).catch((err) => {
