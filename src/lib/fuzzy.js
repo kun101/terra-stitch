@@ -92,6 +92,10 @@ function getCatalogIndex(products) {
   return indexed;
 }
 
+export function warmCatalogIndex(products) {
+  getCatalogIndex(products);
+}
+
 export function correctionFor(rawQuery) {
   const query = String(rawQuery || '').toLowerCase().trim();
   if (query.length < 3) return { suggestion: '', corrected: '' };
