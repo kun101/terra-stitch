@@ -35,15 +35,20 @@ test('searchCatalog returns all products for empty query and strict subset for t
   assert.equal(typeof globalThis.document, 'undefined');
 
   const all = searchCatalog(catalog, '');
+  assert.equal(all.rows, catalog);
   assert.equal(all.rows.length, catalog.length);
   assert.equal(all.suggestion, '');
-  assert.match(all.rows[0].priceLabel, /^\$\d+\.\d{2}$/);
-  assert.match(all.rows[0].ratingLabel, /^\d+\.\d$/);
+
+  const whitespace = searchCatalog(catalog, '   ');
+  assert.equal(whitespace.rows, catalog);
+  assert.equal(whitespace.suggestion, '');
 
   const terracotta = searchCatalog(catalog, 'terracotta');
   assert.ok(terracotta.rows.length > 0);
   assert.ok(terracotta.rows.length < catalog.length);
   assert.ok(terracotta.rows.some((row) => row.slug === 'terracotta-vessel'));
+  assert.match(terracotta.rows[0].priceLabel, /^\$\d+\.\d{2}$/);
+  assert.match(terracotta.rows[0].ratingLabel, /^\d+\.\d$/);
 });
 
 test('correctionFor and searchCatalog suggest vase for typo vaze', () => {
