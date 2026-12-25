@@ -11,6 +11,17 @@ export const COMPRESSIBLE_EXTENSIONS = new Set(['.html', '.js', '.css', '.ttf', 
 const COMPRESSIBLE_CONTENT_TYPE_RE =
   /^(?:text\/[^;\s]+|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-font-ttf)|image\/svg\+xml|font\/ttf|\S+\+(?:json|xml))(?:;|$)/i;
 
+function equalsIgnoreCase(str, start, end, lowerTarget) {
+  const len = end - start;
+  if (len !== lowerTarget.length) return false;
+  for (let i = 0; i < len; i += 1) {
+    let code = str.charCodeAt(start + i);
+    if (code >= 65 && code <= 90) code += 32;
+    if (code !== lowerTarget.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 /**
  * Parses Accept-Encoding and picks the preferred supported encoding ('br' or 'gzip').
  * Respects q-values (q=0 excludes an encoding) and prefers 'br' over 'gzip' on equal quality.
@@ -18,6 +29,59 @@ const COMPRESSIBLE_CONTENT_TYPE_RE =
 export function negotiateEncoding(acceptEncodingHeader) {
   if (!acceptEncodingHeader || typeof acceptEncodingHeader !== 'string') {
     return null;
+  }
+
+  switch (acceptEncodingHeader) {
+    case 'gzip, deflate, br':
+    case 'gzip, deflate, br, zstd':
+    case 'br, gzip':
+    case 'br, gzip, deflate':
+    case 'br':
+      return 'br';
+    case 'gzip':
+    case 'gzip, deflate':
+    case 'x-gzip':
+      return 'gzip';
+    case 'identity':
+      return null;
+    default:
+      break;
+  }
+
+  // Zero-allocation fast path when no q-values (';') or wildcards ('*') are present.
+  if (acceptEncodingHeader.indexOf(';') === -1 && acceptEncodingHeader.indexOf('*') === -1) {
+    let hasGzip = false;
+    const len = acceptEncodingHeader.length;
+    let pos = 0;
+
+    while (pos < len) {
+      let comma = acceptEncodingHeader.indexOf(',', pos);
+      if (comma === -1) comma = len;
+
+      let start = pos;
+      let end = comma;
+      while (start < end && (acceptEncodingHeader.charCodeAt(start) === 32 || acceptEncodingHeader.charCodeAt(start) === 9)) {
+        start += 1;
+      }
+      while (end > start && (acceptEncodingHeader.charCodeAt(end - 1) === 32 || acceptEncodingHeader.charCodeAt(end - 1) === 9)) {
+        end -= 1;
+      }
+
+      const tokenLen = end - start;
+      if (tokenLen === 2 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'br')) {
+        return 'br';
+      }
+      if (
+        (tokenLen === 4 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'gzip')) ||
+        (tokenLen === 6 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'x-gzip'))
+      ) {
+        hasGzip = true;
+      }
+
+      pos = comma + 1;
+    }
+
+    return hasGzip ? 'gzip' : null;
   }
 
   let brQ = 0;

@@ -1,9 +1,14 @@
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import {
   api,
+  getCachedConfigResponse,
+  getCachedDefaultProductsResponse,
+  getCachedProductDetailResponse,
+  getCachedTestimonialsResponse,
   getCatalogSummary,
   getConfig,
   getHomeCatalogSummary,
@@ -11,6 +16,7 @@ import {
   getProductBySlug,
   getProductRelated,
   getTestimonials,
+  sendCachedResponse,
 } from './api.js';
 import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 import {
@@ -21,6 +27,7 @@ import {
   decodeSafeUrlPath,
   getStaticCacheControl,
 } from './compression.js';
+import { createFastPathDispatcher } from './fastPath.js';
 import { createSsrCache, sendCachedHtml } from './ssrCache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -228,9 +235,6 @@ app.disable('x-powered-by');
 
 app.use(createCompressionMiddleware());
 
-app.use(express.json({ limit: '256kb' }));
-app.use(express.urlencoded({ extended: false }));
-
 app.get('/healthz', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, uptime: process.uptime() });
@@ -361,7 +365,20 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
+const fastPathHandler = createFastPathDispatcher({
+  app,
+  ssrCache,
+  getDefaultProducts: getCachedDefaultProductsResponse,
+  getProductDetail: getCachedProductDetailResponse,
+  getConfig: getCachedConfigResponse,
+  getTestimonials: getCachedTestimonialsResponse,
+  sendApiResponse: sendCachedResponse,
+  sendHtmlResponse: sendCachedHtml,
+});
+
+const server = http.createServer(fastPathHandler);
+
+server.listen(PORT, () => {
   console.log(`[terra] Terra & Kiln listening on http://localhost:${PORT}`);
   // Pre-warm core SSR routes asynchronously without blocking startup
   ssrCache.warmRoutes(CORE_SSR_ROUTES).catch((err) => {

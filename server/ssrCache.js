@@ -32,7 +32,9 @@ function stripWeakPrefix(tag) {
  */
 export function matchesIfNoneMatch(headerValue, etag) {
   if (!headerValue || !etag) return false;
+  if (headerValue === etag) return true;
   const raw = Array.isArray(headerValue) ? headerValue.join(',') : String(headerValue);
+  if (raw === etag || raw === '*') return true;
   const target = stripWeakPrefix(etag.trim());
 
   for (const part of raw.split(',')) {
@@ -44,8 +46,46 @@ export function matchesIfNoneMatch(headerValue, etag) {
   return false;
 }
 
+const MS_PER_DAY = 86_400_000;
+
 function defaultUtcDate() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function buildHtmlHeaders(etag, raw, br, gz) {
+  const headers304 = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+  });
+  const headersRaw = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': raw.length,
+  });
+  const headersBr = br
+    ? Object.freeze({
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Encoding',
+        ETag: etag,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Encoding': 'br',
+        'Content-Length': br.length,
+      })
+    : null;
+  const headersGz = gz
+    ? Object.freeze({
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Encoding',
+        ETag: etag,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Content-Length': gz.length,
+      })
+    : null;
+  return { headers304, headersRaw, headersBr, headersGz };
 }
 
 /**
@@ -64,12 +104,21 @@ export function createSsrCache({
   brotliQuality = 6,
   gzipLevel = 6,
 }) {
+  const useDefaultClock = getUtcDate === defaultUtcDate;
+  let activeDayNumber = useDefaultClock ? Math.floor(Date.now() / MS_PER_DAY) : -1;
   let activeDate = getUtcDate();
   const coreCache = new Map();
   const unknownCache = new Map();
   const inFlight = new Map();
 
   function syncDate() {
+    if (useDefaultClock) {
+      const currentDay = Math.floor(Date.now() / MS_PER_DAY);
+      if (currentDay === activeDayNumber) {
+        return activeDate;
+      }
+      activeDayNumber = currentDay;
+    }
     const currentDate = getUtcDate();
     if (currentDate !== activeDate) {
       activeDate = currentDate;
@@ -78,6 +127,11 @@ export function createSsrCache({
       inFlight.clear();
     }
     return activeDate;
+  }
+
+  function getCoreSync(canonicalPath) {
+    syncDate();
+    return coreCache.get(canonicalPath) || null;
   }
 
   function getCached(canonicalPath) {
@@ -135,7 +189,19 @@ export function createSsrCache({
       gzipCompress(raw, { level: gzipLevel }),
     ]);
 
-    return { date: utcDate, raw, br, gz, etag };
+    const { headers304, headersRaw, headersBr, headersGz } = buildHtmlHeaders(etag, raw, br, gz);
+
+    return {
+      date: utcDate,
+      raw,
+      br,
+      gz,
+      etag,
+      headers304,
+      headersRaw,
+      headersBr,
+      headersGz,
+    };
   }
 
   async function getOrRender(pathname) {
@@ -199,6 +265,7 @@ export function createSsrCache({
 
   return {
     getOrRender,
+    getCoreSync,
     warmRoutes,
     stats,
   };
@@ -209,29 +276,48 @@ export function createSsrCache({
  * (304 Not Modified), Vary: Accept-Encoding, Cache-Control: no-cache, and HEAD support.
  */
 export function sendCachedHtml(req, res, entry) {
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Vary', 'Accept-Encoding');
-  res.setHeader('ETag', entry.etag);
-
-  if (matchesIfNoneMatch(req.headers['if-none-match'], entry.etag)) {
-    res.statusCode = 304;
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, entry.etag)) {
+    res.writeHead(
+      304,
+      entry.headers304 || {
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Encoding',
+        ETag: entry.etag,
+      },
+    );
     res.end();
     return;
   }
 
   const encoding = negotiateEncoding(req.headers['accept-encoding']);
   let body = entry.raw;
-  if (encoding === 'br') {
+  let headers = entry.headersRaw;
+  if (encoding === 'br' && entry.br) {
     body = entry.br;
-    res.setHeader('Content-Encoding', 'br');
-  } else if (encoding === 'gzip') {
+    headers = entry.headersBr;
+  } else if (encoding === 'gzip' && entry.gz) {
     body = entry.gz;
-    res.setHeader('Content-Encoding', 'gzip');
+    headers = entry.headersGz;
   }
 
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Length', body.length);
+  if (headers) {
+    res.writeHead(200, headers);
+  } else {
+    const fallbackHeaders = {
+      'Cache-Control': 'no-cache',
+      Vary: 'Accept-Encoding',
+      ETag: entry.etag,
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': body.length,
+    };
+    if (body === entry.br) {
+      fallbackHeaders['Content-Encoding'] = 'br';
+    } else if (body === entry.gz) {
+      fallbackHeaders['Content-Encoding'] = 'gzip';
+    }
+    res.writeHead(200, fallbackHeaders);
+  }
 
   if (req.method === 'HEAD') {
     res.end();
