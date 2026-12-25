@@ -28,6 +28,7 @@ const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en-US', {
 const MS_PER_DAY = 86_400_000;
 const INITIAL_REVIEW_COUNT = 5;
 const REVIEW_BATCH_SIZE = 12;
+const ROOM_THUMB_WIDTHS = [200, 320];
 
 const ReviewItem = memo(function ReviewItem({ review }) {
   return (
@@ -405,7 +406,7 @@ export default function Product() {
                   width={1600}
                   height={1200}
                   sizes="76px"
-                  widths={[200, 320]}
+                  widths={ROOM_THUMB_WIDTHS}
                   loading="lazy"
                   decoding="async"
                 />

@@ -159,8 +159,9 @@ export function searchCatalog(products, rawQuery) {
       tokens: candidate.split(/\s+/).filter(Boolean),
     }));
 
-  const rows = indexed.map((entry) => {
-    const { product, lowerName, haystack, descGrams, priceLabel, ratingLabel } = entry;
+  const scored = [];
+  for (let i = 0; i < indexed.length; i += 1) {
+    const { product, lowerName, haystack, descGrams } = indexed[i];
     let score = 0;
 
     for (let c = 0; c < searchCandidates.length; c += 1) {
@@ -176,11 +177,12 @@ export function searchCatalog(products, rawQuery) {
     score += diceCoefficient(queryGrams, descGrams) * 20;
     score += product.rating * 0.4;
 
-    return { ...product, _score: score, priceLabel, ratingLabel };
-  });
+    if (!term || score >= 14) {
+      scored.push({ product, score });
+    }
+  }
 
-  const filtered = term ? rows.filter((row) => row._score >= 14) : rows;
-  filtered.sort((a, b) => b._score - a._score || a.slug.localeCompare(b.slug));
+  scored.sort((a, b) => b.score - a.score || a.product.slug.localeCompare(b.product.slug));
 
-  return { rows: filtered, suggestion };
+  return { rows: scored.map((entry) => entry.product), suggestion };
 }
