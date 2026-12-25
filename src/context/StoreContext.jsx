@@ -91,8 +91,8 @@ export function StoreProvider({ children, initialData = null }) {
     }
   }, [cart]);
 
-  const ensureCatalog = useCallback(() => {
-    if (catalogCompleteRef.current) {
+  const ensureCatalog = useCallback(({ force = false } = {}) => {
+    if (!force && catalogCompleteRef.current) {
       return Promise.resolve();
     }
     if (catalogPromiseRef.current) {

@@ -6,6 +6,7 @@ import Stars from '../components/Stars.jsx';
 import { useCartActions, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+import '../styles/product.css';
 
 const CATEGORY_LABELS = {
   vases: 'Vases',
@@ -194,14 +195,25 @@ function ProductPurchaseControls({ detail }) {
   );
 }
 
-function ProductReviews({ reviews, rating, renderedAt }) {
+function ProductReviews({ slug, reviews, reviewCount, rating, renderedAt }) {
   const [showAllReviews, setShowAllReviews] = useState(false);
+  const [loadedReviews, setLoadedReviews] = useState(null);
   const [visibleReviewCount, setVisibleReviewCount] = useState(INITIAL_REVIEW_COUNT);
+  const activeRef = useRef(true);
+  const fetchingRef = useRef(false);
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
 
   const reviewRows = useMemo(() => {
-    if (!reviews?.length) return [];
+    const sourceReviews = loadedReviews || reviews;
+    if (!sourceReviews?.length) return [];
     const now = renderedAt ? new Date(renderedAt) : new Date();
-    return reviews.map((review) => {
+    return sourceReviews.map((review) => {
       const reviewDate = parseLocalDate(review.date);
       return {
         ...review,
@@ -210,7 +222,7 @@ function ProductReviews({ reviews, rating, renderedAt }) {
         daysOwned: computeDaysOwned(reviewDate, now),
       };
     });
-  }, [reviews, renderedAt]);
+  }, [loadedReviews, reviews, renderedAt]);
 
   useEffect(() => {
     if (!showAllReviews || visibleReviewCount >= reviewRows.length) {
@@ -242,7 +254,27 @@ function ProductReviews({ reviews, rating, renderedAt }) {
 
   const handleShowAll = () => {
     setShowAllReviews(true);
+    const loadedCount = (loadedReviews || reviews)?.length || 0;
+    const expectedCount = reviewCount ?? loadedCount;
+    if (loadedCount >= expectedCount || fetchingRef.current) {
+      return;
+    }
+    fetchingRef.current = true;
+    apiGet(`/api/products/${slug}`)
+      .then((payload) => {
+        if (!activeRef.current) return;
+        if (Array.isArray(payload?.reviews)) {
+          setLoadedReviews(payload.reviews);
+        }
+      })
+      .catch(() => {
+        if (!activeRef.current) return;
+        fetchingRef.current = false;
+        setShowAllReviews(false);
+      });
   };
+
+  const totalReviewCount = Math.max(reviewCount ?? 0, reviewRows.length);
 
   return (
     <section className="reviews-section">
@@ -250,7 +282,7 @@ function ProductReviews({ reviews, rating, renderedAt }) {
         <div>
           <p className="eyebrow">Studio notes from owners</p>
           <h2>
-            Reviews <span className="review-total">({reviewRows.length})</span>
+            Reviews <span className="review-total">({totalReviewCount})</span>
           </h2>
         </div>
         <div className="review-summary">
@@ -267,10 +299,10 @@ function ProductReviews({ reviews, rating, renderedAt }) {
 
       {!showAllReviews ? (
         <button type="button" className="btn btn-outline" data-testid="show-all-reviews" onClick={handleShowAll}>
-          Show all {reviewRows.length} reviews
+          Show all {totalReviewCount} reviews
         </button>
       ) : (
-        <p className="reviews-expanded">Showing all {reviewRows.length} reviews for this piece.</p>
+        <p className="reviews-expanded">Showing all {totalReviewCount} reviews for this piece.</p>
       )}
     </section>
   );
@@ -628,7 +660,9 @@ export default function Product() {
 
         <ProductReviews
           key={detail.slug}
+          slug={detail.slug}
           reviews={detail.reviews}
+          reviewCount={detail.reviewCount}
           rating={detail.rating}
           renderedAt={initialData?.renderedAt}
         />

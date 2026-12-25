@@ -1,34 +1,44 @@
-import { defineConfig } from 'vite';
+import { defineConfig, minifySync } from 'vite';
 import react from '@vitejs/plugin-react';
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function inlineCssPlugin() {
+function prepareSsrHtmlPlugin() {
   return {
-    name: 'inline-css',
+    name: 'prepare-ssr-html',
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
-        const bundle = ctx?.bundle;
-        if (!bundle) return html;
-
         let output = html;
-        for (const [fileName, asset] of Object.entries(bundle)) {
-          if (asset.type !== 'asset' || !fileName.endsWith('.css')) continue;
-          const css = (typeof asset.source === 'string' ? asset.source : Buffer.from(asset.source).toString('utf8')).trim();
-          const escapedName = escapeRegExp(fileName);
-          const linkPattern = new RegExp(
-            `<link\\b[^>]*\\b(?:rel=["']stylesheet["'][^>]*\\bhref=["']\\/?${escapedName}["']|href=["']\\/?${escapedName}["'][^>]*\\brel=["']stylesheet["'])[^>]*\\/?>`,
-            'i',
-          );
-          if (linkPattern.test(output)) {
-            const safeCss = css.replace(/<\/style/gi, '<\\/style');
-            output = output.replace(linkPattern, () => `<style>${safeCss}</style>`);
+        const bundle = ctx?.bundle;
+        if (bundle) {
+          for (const [fileName, asset] of Object.entries(bundle)) {
+            if (asset.type !== 'asset' || !fileName.endsWith('.css')) continue;
+            const escapedName = escapeRegExp(fileName);
+            const linkPattern = new RegExp(
+              `\\s*<link\\b[^>]*\\b(?:rel=["']stylesheet["'][^>]*\\bhref=["']\\/?${escapedName}["']|href=["']\\/?${escapedName}["'][^>]*\\brel=["']stylesheet["'])[^>]*\\/?>`,
+              'gi',
+            );
+            output = output.replace(linkPattern, '');
           }
         }
+
+        output = output.replace(/<script>([\s\S]*?)<\/script>/gi, (match, code) => {
+          const trimmed = code.trim();
+          if (!trimmed) return match;
+          const result = minifySync('inline-script.js', trimmed, {
+            compress: true,
+            mangle: true,
+          });
+          if (result?.code) {
+            return `<script>${result.code.trim()}</script>`;
+          }
+          return match;
+        });
+
         return output;
       },
     },
@@ -36,7 +46,7 @@ function inlineCssPlugin() {
 }
 
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: isSsrBuild ? [react()] : [react(), inlineCssPlugin()],
+  plugins: isSsrBuild ? [react()] : [react(), prepareSsrHtmlPlugin()],
   build: {
     outDir: isSsrBuild ? 'dist-server' : 'dist',
     copyPublicDir: !isSsrBuild,

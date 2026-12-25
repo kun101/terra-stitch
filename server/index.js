@@ -58,6 +58,54 @@ function buildLcpPreloadTag(lcpImage) {
   return `<link rel="preload" href="${escapeAttr(lcpImage.src)}" as="image" fetchpriority="high" />`;
 }
 
+const INITIAL_REVIEW_COUNT = 5;
+
+function trimShopCatalogProduct(product) {
+  const {
+    materials: _materials,
+    attributes: _attributes,
+    sizes: _sizes,
+    edition: _edition,
+    sku: _sku,
+    ratingCount: _ratingCount,
+    isPrimary: _isPrimary,
+    isNew: _isNew,
+    createdAt: _createdAt,
+    ...rest
+  } = product;
+  return rest;
+}
+
+let cachedShopBootstrapCatalog = null;
+function getShopBootstrapCatalog() {
+  if (!cachedShopBootstrapCatalog) {
+    cachedShopBootstrapCatalog = getCatalogSummary().map(trimShopCatalogProduct);
+  }
+  return cachedShopBootstrapCatalog;
+}
+
+function trimProductCard(product) {
+  return {
+    slug: product.slug,
+    image: product.image,
+    name: product.name,
+    badge: product.badge,
+    categoryLabel: product.categoryLabel,
+    rating: product.rating,
+    price: product.price,
+    compareAtPrice: product.compareAtPrice,
+  };
+}
+
+function trimProductDetail(product) {
+  if (!product) return null;
+  const { related: _related, reviews, ...rest } = product;
+  return {
+    ...rest,
+    reviews: Array.isArray(reviews) ? reviews.slice(0, INITIAL_REVIEW_COUNT) : [],
+  };
+}
+
 function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0, 10)) {
   const config = getConfig();
   const renderedAt = `${utcDate}T00:00:00.000Z`;
@@ -86,7 +134,7 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
       routeEntry: 'src/pages/Shop.jsx',
       initialData: {
         config,
-        catalog: getCatalogSummary(),
+        catalog: getShopBootstrapCatalog(),
         catalogComplete: true,
         renderedAt,
       },
@@ -112,8 +160,8 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
       initialData: {
         config,
         productSlug: slug,
-        product,
-        productRelated: product ? getProductRelated(slug) : [],
+        product: trimProductDetail(product),
+        productRelated: product ? getProductRelated(slug).map(trimProductCard) : [],
         renderedAt,
       },
       lcpImage: product
@@ -175,6 +223,7 @@ function getHtmlTemplate() {
 
 let cachedManifest = undefined;
 const routeModulePreloadCache = new Map();
+const routeInlineStyleCache = new Map();
 
 function getClientManifest() {
   if (cachedManifest !== undefined) return cachedManifest;
@@ -229,6 +278,64 @@ function buildRouteModulePreloadTags(routeEntry) {
   return tags;
 }
 
+function buildInlineRouteStyleTag(routeEntry) {
+  const cacheKey = routeEntry || '__base__';
+  if (routeInlineStyleCache.has(cacheKey)) {
+    return routeInlineStyleCache.get(cacheKey);
+  }
+  const manifest = getClientManifest();
+  if (!manifest) return '';
+
+  const cssFiles = [];
+  const seenCss = new Set();
+  const visitedChunks = new Set();
+
+  function addCssFromKey(key, recurse) {
+    if (!key || visitedChunks.has(key)) return;
+    visitedChunks.add(key);
+    const chunk = manifest[key];
+    if (!chunk) return;
+    if (Array.isArray(chunk.css)) {
+      for (const cssFile of chunk.css) {
+        if (!seenCss.has(cssFile)) {
+          seenCss.add(cssFile);
+          cssFiles.push(cssFile);
+        }
+      }
+    }
+    if (recurse && Array.isArray(chunk.imports)) {
+      for (const importedKey of chunk.imports) {
+        addCssFromKey(importedKey, true);
+      }
+    }
+  }
+
+  // Always include shared base stylesheet first to preserve cascade order
+  addCssFromKey('index.html', false);
+  if (routeEntry) {
+    addCssFromKey(routeEntry, true);
+  }
+
+  const cssParts = [];
+  for (const cssFile of cssFiles) {
+    const absPath = path.join(DIST, cssFile.replace(/^\/+/, ''));
+    if (fs.existsSync(absPath)) {
+      const content = fs.readFileSync(absPath, 'utf8').trim();
+      if (content) cssParts.push(content);
+    }
+  }
+
+  if (cssParts.length === 0) {
+    routeInlineStyleCache.set(cacheKey, '');
+    return '';
+  }
+
+  const safeCss = cssParts.join('\n').replace(/<\/style/gi, '<\\/style');
+  const tag = `<style>${safeCss}</style>`;
+  routeInlineStyleCache.set(cacheKey, tag);
+  return tag;
+}
+
 const app = express();
 app.disable('x-powered-by');
 
@@ -265,7 +372,11 @@ const ssrCache = createSsrCache({
 
     const { routeEntry, initialData, lcpImage } = buildRouteContext(canonicalPath, utcDate);
     const appHtml = await render(canonicalPath, initialData);
-    const headHints = [buildLcpPreloadTag(lcpImage), buildRouteModulePreloadTags(routeEntry)]
+    const headHints = [
+      buildLcpPreloadTag(lcpImage),
+      buildRouteModulePreloadTags(routeEntry),
+      buildInlineRouteStyleTag(routeEntry),
+    ]
       .filter(Boolean)
       .join('\n    ');
     const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;

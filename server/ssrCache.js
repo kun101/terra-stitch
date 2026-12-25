@@ -12,7 +12,21 @@ const gzipCompress = promisify(zlib.gzip);
 export function canonicalizePath(pathname) {
   if (!pathname || pathname === '/') return '/';
   const stripped = String(pathname).replace(/\/+$/, '');
-  return stripped || '/';
+  if (!stripped) return '/';
+  if (stripped.startsWith('/product/') && stripped.indexOf('%', 9) !== -1) {
+    const rawSlug = stripped.slice(9);
+    if (rawSlug && rawSlug.indexOf('/') === -1) {
+      try {
+        const decoded = decodeURIComponent(rawSlug);
+        if (decoded && decoded.indexOf('/') === -1 && decoded.indexOf('\0') === -1) {
+          return `/product/${decoded}`;
+        }
+      } catch {
+        // Keep raw path when percent-encoding is malformed
+      }
+    }
+  }
+  return stripped;
 }
 
 /**
@@ -105,6 +119,7 @@ export function createSsrCache({
   getUtcDate = defaultUtcDate,
   maxUnknownEntries = 64,
   brotliQuality = 6,
+  coreBrotliQuality = 11,
   gzipLevel = 6,
 }) {
   const useFastUtcClock = getUtcDate === defaultUtcDate;
@@ -190,11 +205,13 @@ export function createSsrCache({
     const raw = Buffer.isBuffer(html) ? html : Buffer.from(html, 'utf8');
     const etag = computeWeakEtag(raw);
 
+    const quality = isCoreRoute(canonicalPath) ? coreBrotliQuality : brotliQuality;
+
     const [br, gz] = await Promise.all([
       brotliCompress(raw, {
         params: {
           [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-          [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
+          [zlib.constants.BROTLI_PARAM_QUALITY]: quality,
           [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length,
         },
       }),
