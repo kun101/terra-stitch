@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { Link } from '../lib/router.jsx';
 import { formatPrice } from '../lib/api.js';
 import ResponsiveImage from './ResponsiveImage.jsx';
 import Stars from './Stars.jsx';
 
-export default function ProductCard({ product, loading = 'lazy' }) {
+const ProductCard = memo(function ProductCard({ product, loading = 'lazy' }) {
   return (
     <Link
       to={`/product/${product.slug}`}
@@ -37,4 +38,6 @@ export default function ProductCard({ product, loading = 'lazy' }) {
       </div>
     </Link>
   );
-}
+});
+
+export default ProductCard;
