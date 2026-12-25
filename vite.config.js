@@ -27,7 +27,6 @@ function inlineCssPlugin() {
           if (linkPattern.test(output)) {
             const safeCss = css.replace(/<\/style/gi, '<\\/style');
             output = output.replace(linkPattern, () => `<style>${safeCss}</style>`);
-            delete bundle[fileName];
           }
         }
         return output;
