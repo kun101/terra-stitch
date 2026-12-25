@@ -112,9 +112,9 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
       },
       lcpImage: product
         ? {
-            src: product.image,
+            src: config.collectionImage || '/images/collection-header.png',
             width: 1400,
-            sizes: '(max-width: 980px) 92vw, 560px',
+            sizes: '(max-width: 1180px) 100vw, 1140px',
           }
         : null,
     };

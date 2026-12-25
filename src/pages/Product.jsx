@@ -356,6 +356,7 @@ export default function Product() {
             width={1400}
             height={1400}
             sizes="(max-width: 1180px) 100vw, 1140px"
+            fetchPriority="high"
           />
           <div className="studio-note-scrim" aria-hidden="true" />
           <div className="container studio-note-copy">
@@ -383,7 +384,6 @@ export default function Product() {
                 width={1400}
                 height={1400}
                 sizes="(max-width: 980px) 92vw, 560px"
-                fetchPriority="high"
               />
             </div>
             <div className="product-thumbs" aria-hidden="true">
