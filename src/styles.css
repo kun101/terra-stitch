@@ -148,6 +148,10 @@ picture {
   display: contents;
 }
 
+picture > source {
+  display: none;
+}
+
 img,
 svg {
   vertical-align: middle;
@@ -312,6 +316,14 @@ button:focus:not(:focus-visible) {
   gap: 2px;
   color: #b57b3c;
   font-size: 11px;
+}
+
+.stars-svg {
+  display: block;
+  width: calc(6.25em + 8px);
+  height: 1em;
+  flex-shrink: 0;
+  fill: currentColor;
 }
 
 /* ---------------------------------------------------------------- */
@@ -1512,6 +1524,11 @@ button:focus:not(:focus-visible) {
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 20px 22px;
+}
+
+.review-item:nth-child(n + 6) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 
 .review-item header {

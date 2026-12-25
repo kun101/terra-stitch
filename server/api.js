@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { Router } from 'express';
 import { buildRecommendationBoard } from '../src/lib/fuzzy.js';
 import { computeRelated } from '../src/lib/similarity.js';
+import { negotiateEncoding } from './compression.js';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
@@ -196,9 +198,25 @@ function computeWeakEtag(buffer) {
   return `W/"${buffer.length.toString(16)}-${hash}"`;
 }
 
+const COMPRESSION_THRESHOLD = 1024;
+const STARTUP_BROTLI_QUALITY = 6;
+const STARTUP_GZIP_LEVEL = 6;
+
 function buildCachedResponse(payload) {
   const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
-  return { buffer, etag: computeWeakEtag(buffer) };
+  let br = null;
+  let gz = null;
+  if (buffer.length > COMPRESSION_THRESHOLD) {
+    br = zlib.brotliCompressSync(buffer, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+        [zlib.constants.BROTLI_PARAM_QUALITY]: STARTUP_BROTLI_QUALITY,
+        [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buffer.length,
+      },
+    });
+    gz = zlib.gzipSync(buffer, { level: STARTUP_GZIP_LEVEL });
+  }
+  return { buffer, br, gz, etag: computeWeakEtag(buffer) };
 }
 
 function buildCatalogCache() {
@@ -285,6 +303,9 @@ function buildCatalogCache() {
     total: featuredProducts.length,
   });
 
+  const configResponse = buildCachedResponse(getConfig());
+  const testimonialsResponse = buildCachedResponse(getTestimonials());
+
   return {
     catalogProducts,
     catalogProductBySlug,
@@ -293,6 +314,8 @@ function buildCatalogCache() {
     featuredSummaryProducts,
     homeSummaryProducts,
     haystackBySlug,
+    configResponse,
+    testimonialsResponse,
     defaultProductsResponse,
     defaultSummaryProductsResponse,
     detailPayloadBySlug,
@@ -361,11 +384,46 @@ export function getTestimonials() {
   return { testimonials: TESTIMONIALS };
 }
 
+function sendCachedResponse(req, res, cached) {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('ETag', cached.etag);
+  res.vary('Accept-Encoding');
+
+  if (req.fresh) {
+    res.status(304).end();
+    return;
+  }
+
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  if (req.method === 'HEAD') {
+    res.setHeader('Content-Length', cached.buffer.length);
+    res.end();
+    return;
+  }
+
+  const encoding = negotiateEncoding(req.headers['accept-encoding']);
+  if (encoding === 'br' && cached.br) {
+    res.setHeader('Content-Encoding', 'br');
+    res.setHeader('Content-Length', cached.br.length);
+    res.end(cached.br);
+    return;
+  }
+  if (encoding === 'gzip' && cached.gz) {
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', cached.gz.length);
+    res.end(cached.gz);
+    return;
+  }
+
+  res.setHeader('Content-Length', cached.buffer.length);
+  res.end(cached.buffer);
+}
+
 export const api = Router();
 
 api.get('/config', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.json(getConfig());
+  sendCachedResponse(req, res, CATALOG.configResponse);
 });
 
 api.get('/products', (req, res) => {
@@ -378,10 +436,7 @@ api.get('/products', (req, res) => {
 
   if (!hasCategoryFilter && !query && !isCustomSort) {
     const cached = isSummary ? CATALOG.defaultSummaryProductsResponse : CATALOG.defaultProductsResponse;
-    res.setHeader('Cache-Control', 'public, max-age=60');
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('ETag', cached.etag);
-    res.send(cached.buffer);
+    sendCachedResponse(req, res, cached);
     return;
   }
 
@@ -417,15 +472,11 @@ api.get('/products/:slug', (req, res) => {
     res.status(404).json({ error: 'Product not found', slug: req.params.slug });
     return;
   }
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('ETag', cached.etag);
-  res.send(cached.buffer);
+  sendCachedResponse(req, res, cached);
 });
 
 api.get('/testimonials', (req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.json(getTestimonials());
+  sendCachedResponse(req, res, CATALOG.testimonialsResponse);
 });
 
 api.post('/newsletter', (req, res) => {

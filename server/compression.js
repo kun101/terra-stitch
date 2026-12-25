@@ -85,17 +85,81 @@ export function getStaticCacheControl(urlPath) {
 }
 
 /**
- * Safely resolves a URL pathname inside distDir, returning null on path traversal or invalid URI.
+ * Recursively indexes all static files and precompressed (.br / .gz) sidecars in distDir
+ * at startup so request handling avoids per-request fs.existsSync / fs.stat calls.
  */
-function resolveSafeDistPath(distDir, urlPath) {
+export function buildDistIndex(distDir) {
+  const files = new Set();
+  const sidecars = new Map();
+
+  if (!distDir || !fs.existsSync(distDir)) {
+    return { files, sidecars };
+  }
+
+  function walk(currentDir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const relUrl = `/${path.relative(distDir, fullPath).split(path.sep).join('/')}`;
+
+      if (relUrl.endsWith('.br') || relUrl.endsWith('.gz')) {
+        const isBr = relUrl.endsWith('.br');
+        const baseUrl = relUrl.slice(0, -3);
+        const baseExt = path.extname(baseUrl).toLowerCase();
+        if (!COMPRESSIBLE_EXTENSIONS.has(baseExt)) continue;
+
+        let record = sidecars.get(baseUrl);
+        if (!record) {
+          record = { br: null, gz: null };
+          sidecars.set(baseUrl, record);
+        }
+        if (isBr) {
+          record.br = fullPath;
+        } else {
+          record.gz = fullPath;
+        }
+      } else {
+        files.add(relUrl);
+      }
+    }
+  }
+
+  walk(distDir);
+  return { files, sidecars };
+}
+
+/**
+ * Safely decodes a URL pathname for index lookup, returning null on invalid URI or null bytes.
+ */
+export function decodeSafeUrlPath(urlPath) {
   let decoded;
   try {
     decoded = decodeURIComponent(urlPath);
   } catch {
     return null;
   }
-
   if (decoded.includes('\0')) return null;
+  return decoded;
+}
+
+/**
+ * Safely resolves a URL pathname inside distDir, returning null on path traversal or invalid URI.
+ */
+function resolveSafeDistPath(distDir, urlPath) {
+  const decoded = decodeSafeUrlPath(urlPath);
+  if (!decoded) return null;
 
   const normalized = decoded === '/' ? '/index.html' : decoded;
   const candidate = path.resolve(distDir, `.${normalized}`);
@@ -107,11 +171,52 @@ function resolveSafeDistPath(distDir, urlPath) {
   return { candidate, normalized };
 }
 
+function acceptsGzipWithoutBr(acceptEncodingHeader) {
+  const gzAccept = negotiateEncoding(
+    String(acceptEncodingHeader || '')
+      .split(',')
+      .filter((part) => !part.trim().toLowerCase().startsWith('br'))
+      .join(','),
+  );
+  return gzAccept === 'gzip';
+}
+
 /**
  * Serves a precompressed sidecar (.br or .gz) for a specific file in distDir if available
- * and accepted by the client. Returns true if a response was initiated, false otherwise.
+ * and accepted by the client. Uses pre-indexed sidecars when provided to avoid fs.existsSync.
+ * Returns true if a response was initiated, false otherwise.
  */
-export function sendPrecompressedFile(req, res, next, distDir, urlPath, cacheControl) {
+export function sendPrecompressedFile(req, res, next, distDir, urlPath, cacheControl, distIndex = null) {
+  if (distIndex) {
+    const decoded = decodeSafeUrlPath(urlPath);
+    if (!decoded) return false;
+
+    const normalized = decoded === '/' ? '/index.html' : decoded;
+    const record = distIndex.sidecars.get(normalized);
+    if (!record) return false;
+
+    res.vary('Accept-Encoding');
+
+    const encoding = negotiateEncoding(req.headers['accept-encoding']);
+    if (!encoding) return false;
+
+    if (encoding === 'br') {
+      if (record.br) {
+        return serveSidecar(res, next, record.br, 'br', normalized, cacheControl);
+      }
+      if (record.gz && acceptsGzipWithoutBr(req.headers['accept-encoding'])) {
+        return serveSidecar(res, next, record.gz, 'gzip', normalized, cacheControl);
+      }
+      return false;
+    }
+
+    if (encoding === 'gzip' && record.gz) {
+      return serveSidecar(res, next, record.gz, 'gzip', normalized, cacheControl);
+    }
+
+    return false;
+  }
+
   const resolved = resolveSafeDistPath(distDir, urlPath);
   if (!resolved) return false;
 
@@ -133,16 +238,8 @@ export function sendPrecompressedFile(req, res, next, distDir, urlPath, cacheCon
 
   if (!fs.existsSync(sidecarPath)) {
     // Fall back to gzip if br sidecar is missing and client accepts gzip
-    if (encoding === 'br') {
-      const gzAccept = negotiateEncoding(
-        String(req.headers['accept-encoding'] || '')
-          .split(',')
-          .filter((part) => !part.trim().toLowerCase().startsWith('br'))
-          .join(','),
-      );
-      if (gzAccept === 'gzip' && fs.existsSync(`${candidate}.gz`)) {
-        return serveSidecar(res, next, `${candidate}.gz`, 'gzip', normalized, cacheControl);
-      }
+    if (encoding === 'br' && acceptsGzipWithoutBr(req.headers['accept-encoding']) && fs.existsSync(`${candidate}.gz`)) {
+      return serveSidecar(res, next, `${candidate}.gz`, 'gzip', normalized, cacheControl);
     }
     return false;
   }
@@ -164,9 +261,9 @@ function serveSidecar(res, next, sidecarPath, encoding, originalPath, cacheContr
 
 /**
  * Express middleware that serves precompressed .br / .gz sidecar files from distDir
- * for GET and HEAD requests.
+ * for GET and HEAD requests using a startup-built index to avoid per-request fs.existsSync.
  */
-export function createPrecompressedStaticMiddleware(distDir) {
+export function createPrecompressedStaticMiddleware(distDir, distIndex = buildDistIndex(distDir)) {
   return function precompressedStatic(req, res, next) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       next();
@@ -175,7 +272,7 @@ export function createPrecompressedStaticMiddleware(distDir) {
 
     const urlPath = req.path;
     const cacheControl = getStaticCacheControl(urlPath);
-    if (sendPrecompressedFile(req, res, next, distDir, urlPath, cacheControl)) {
+    if (sendPrecompressedFile(req, res, next, distDir, urlPath, cacheControl, distIndex)) {
       return;
     }
 

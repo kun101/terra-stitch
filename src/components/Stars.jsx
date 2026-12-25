@@ -1,6 +1,8 @@
-import Icon from './Icon.jsx';
+import { memo } from 'react';
 
-export default function Stars({ rating, label = true }) {
+const STAR_OFFSETS = [32, 765.09, 1498.18, 2231.27, 2964.36];
+
+const Stars = memo(function Stars({ rating, label = true }) {
   const rounded = Math.round(rating * 2) / 2;
   const icons = [];
   for (let index = 1; index <= 5; index += 1) {
@@ -10,9 +12,13 @@ export default function Stars({ rating, label = true }) {
   }
   return (
     <span className="stars" aria-label={label ? `${rating.toFixed(1)} out of 5 stars` : undefined}>
-      {icons.map((icon, index) => (
-        <Icon key={index} name={icon} />
-      ))}
+      <svg className="stars-svg" viewBox="0 0 3572.36 512" aria-hidden="true" focusable="false">
+        {icons.map((icon, index) => (
+          <use key={index} href={`#icon-${icon}`} x={STAR_OFFSETS[index]} y="0" width="576" height="512" />
+        ))}
+      </svg>
     </span>
   );
-}
+});
+
+export default Stars;
