@@ -10,7 +10,7 @@ const PUBLIC_IMAGES_DIR = path.join(ROOT, 'public', 'images');
 const DIST_IMAGES_DIR = path.join(ROOT, 'dist', 'images');
 
 const WEBP_OPTIONS = { quality: 86, effort: 4 };
-const AVIF_OPTIONS = { quality: 78, effort: 2 };
+const AVIF_OPTIONS = { quality: 58, effort: 6 };
 
 async function collectPngFiles(dir) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
