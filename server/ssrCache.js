@@ -32,9 +32,16 @@ function stripWeakPrefix(tag) {
  */
 export function matchesIfNoneMatch(headerValue, etag) {
   if (!headerValue || !etag) return false;
-  if (headerValue === etag) return true;
+  if (typeof headerValue === 'string') {
+    if (headerValue === etag) return true;
+    if (headerValue.indexOf(',') === -1) {
+      const candidate = headerValue.trim();
+      if (!candidate) return false;
+      if (candidate === '*') return true;
+      return stripWeakPrefix(candidate) === stripWeakPrefix(etag.trim());
+    }
+  }
   const raw = Array.isArray(headerValue) ? headerValue.join(',') : String(headerValue);
-  if (raw === etag || raw === '*') return true;
   const target = stripWeakPrefix(etag.trim());
 
   for (const part of raw.split(',')) {
@@ -46,13 +53,13 @@ export function matchesIfNoneMatch(headerValue, etag) {
   return false;
 }
 
-const MS_PER_DAY = 86_400_000;
+const MS_PER_UTC_DAY = 86_400_000;
 
 function defaultUtcDate() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function buildHtmlHeaders(etag, raw, br, gz) {
+function buildHtmlHeaders(etag, rawLength, brLength, gzLength) {
   const headers304 = Object.freeze({
     'Cache-Control': 'no-cache',
     Vary: 'Accept-Encoding',
@@ -63,28 +70,24 @@ function buildHtmlHeaders(etag, raw, br, gz) {
     Vary: 'Accept-Encoding',
     ETag: etag,
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': raw.length,
+    'Content-Length': rawLength,
   });
-  const headersBr = br
-    ? Object.freeze({
-        'Cache-Control': 'no-cache',
-        Vary: 'Accept-Encoding',
-        ETag: etag,
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Encoding': 'br',
-        'Content-Length': br.length,
-      })
-    : null;
-  const headersGz = gz
-    ? Object.freeze({
-        'Cache-Control': 'no-cache',
-        Vary: 'Accept-Encoding',
-        ETag: etag,
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Encoding': 'gzip',
-        'Content-Length': gz.length,
-      })
-    : null;
+  const headersBr = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Encoding': 'br',
+    'Content-Length': brLength,
+  });
+  const headersGz = Object.freeze({
+    'Cache-Control': 'no-cache',
+    Vary: 'Accept-Encoding',
+    ETag: etag,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Encoding': 'gzip',
+    'Content-Length': gzLength,
+  });
   return { headers304, headersRaw, headersBr, headersGz };
 }
 
@@ -104,27 +107,36 @@ export function createSsrCache({
   brotliQuality = 6,
   gzipLevel = 6,
 }) {
-  const useDefaultClock = getUtcDate === defaultUtcDate;
-  let activeDayNumber = useDefaultClock ? Math.floor(Date.now() / MS_PER_DAY) : -1;
+  const useFastUtcClock = getUtcDate === defaultUtcDate;
   let activeDate = getUtcDate();
+  let nextMidnightMs = useFastUtcClock ? (Math.floor(Date.now() / MS_PER_UTC_DAY) + 1) * MS_PER_UTC_DAY : 0;
   const coreCache = new Map();
   const unknownCache = new Map();
   const inFlight = new Map();
 
+  function evictForDate(newDate) {
+    activeDate = newDate;
+    coreCache.clear();
+    unknownCache.clear();
+    inFlight.clear();
+  }
+
   function syncDate() {
-    if (useDefaultClock) {
-      const currentDay = Math.floor(Date.now() / MS_PER_DAY);
-      if (currentDay === activeDayNumber) {
-        return activeDate;
+    if (useFastUtcClock) {
+      const now = Date.now();
+      if (now >= nextMidnightMs) {
+        nextMidnightMs = (Math.floor(now / MS_PER_UTC_DAY) + 1) * MS_PER_UTC_DAY;
+        const currentDate = defaultUtcDate();
+        if (currentDate !== activeDate) {
+          evictForDate(currentDate);
+        }
       }
-      activeDayNumber = currentDay;
+      return activeDate;
     }
+
     const currentDate = getUtcDate();
     if (currentDate !== activeDate) {
-      activeDate = currentDate;
-      coreCache.clear();
-      unknownCache.clear();
-      inFlight.clear();
+      evictForDate(currentDate);
     }
     return activeDate;
   }
@@ -189,19 +201,14 @@ export function createSsrCache({
       gzipCompress(raw, { level: gzipLevel }),
     ]);
 
-    const { headers304, headersRaw, headersBr, headersGz } = buildHtmlHeaders(etag, raw, br, gz);
-
-    return {
-      date: utcDate,
-      raw,
-      br,
-      gz,
+    const { headers304, headersRaw, headersBr, headersGz } = buildHtmlHeaders(
       etag,
-      headers304,
-      headersRaw,
-      headersBr,
-      headersGz,
-    };
+      raw.length,
+      br.length,
+      gz.length,
+    );
+
+    return { date: utcDate, raw, br, gz, etag, headers304, headersRaw, headersBr, headersGz };
   }
 
   async function getOrRender(pathname) {

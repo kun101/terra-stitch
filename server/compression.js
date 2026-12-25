@@ -31,54 +31,57 @@ export function negotiateEncoding(acceptEncodingHeader) {
     return null;
   }
 
+  // Fast path for the most common Accept-Encoding header values (zero allocations)
   switch (acceptEncodingHeader) {
-    case 'gzip, deflate, br':
     case 'gzip, deflate, br, zstd':
+    case 'gzip, deflate, br':
     case 'br, gzip':
     case 'br, gzip, deflate':
     case 'br':
       return 'br';
-    case 'gzip':
     case 'gzip, deflate':
+    case 'gzip':
     case 'x-gzip':
       return 'gzip';
     case 'identity':
       return null;
-    default:
-      break;
   }
 
-  // Zero-allocation fast path when no q-values (';') or wildcards ('*') are present.
+  // Zero-allocation scanner when no q-values (;) or wildcards (*) are present
   if (acceptEncodingHeader.indexOf(';') === -1 && acceptEncodingHeader.indexOf('*') === -1) {
-    let hasGzip = false;
     const len = acceptEncodingHeader.length;
-    let pos = 0;
+    let hasGzip = false;
+    let start = 0;
 
-    while (pos < len) {
-      let comma = acceptEncodingHeader.indexOf(',', pos);
+    while (start < len) {
+      let comma = acceptEncodingHeader.indexOf(',', start);
       if (comma === -1) comma = len;
 
-      let start = pos;
-      let end = comma;
-      while (start < end && (acceptEncodingHeader.charCodeAt(start) === 32 || acceptEncodingHeader.charCodeAt(start) === 9)) {
-        start += 1;
+      let tokenStart = start;
+      let tokenEnd = comma;
+      while (tokenStart < tokenEnd && acceptEncodingHeader.charCodeAt(tokenStart) <= 32) {
+        tokenStart += 1;
       }
-      while (end > start && (acceptEncodingHeader.charCodeAt(end - 1) === 32 || acceptEncodingHeader.charCodeAt(end - 1) === 9)) {
-        end -= 1;
+      while (tokenEnd > tokenStart && acceptEncodingHeader.charCodeAt(tokenEnd - 1) <= 32) {
+        tokenEnd -= 1;
       }
 
-      const tokenLen = end - start;
-      if (tokenLen === 2 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'br')) {
-        return 'br';
-      }
-      if (
-        (tokenLen === 4 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'gzip')) ||
-        (tokenLen === 6 && equalsIgnoreCase(acceptEncodingHeader, start, end, 'x-gzip'))
+      const tokenLen = tokenEnd - tokenStart;
+      if (tokenLen === 2) {
+        const c0 = acceptEncodingHeader.charCodeAt(tokenStart) | 32;
+        const c1 = acceptEncodingHeader.charCodeAt(tokenStart + 1) | 32;
+        if (c0 === 98 && c1 === 114) {
+          // 'br'
+          return 'br';
+        }
+      } else if (
+        (tokenLen === 4 && equalsIgnoreCase(acceptEncodingHeader, tokenStart, tokenEnd, 'gzip')) ||
+        (tokenLen === 6 && equalsIgnoreCase(acceptEncodingHeader, tokenStart, tokenEnd, 'x-gzip'))
       ) {
         hasGzip = true;
       }
 
-      pos = comma + 1;
+      start = comma + 1;
     }
 
     return hasGzip ? 'gzip' : null;

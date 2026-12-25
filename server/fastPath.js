@@ -1,165 +1,157 @@
+import { sendCachedResponse } from './api.js';
+import { sendCachedHtml } from './ssrCache.js';
+
+function decodeSlugSafe(rawSlug) {
+  if (!rawSlug) return null;
+  if (rawSlug.indexOf('%') === -1) {
+    return rawSlug;
+  }
+  try {
+    const decoded = decodeURIComponent(rawSlug);
+    if (decoded.indexOf('\0') !== -1) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Raw HTTP fast-path dispatcher for warm cached GET and HEAD routes.
- * Serves precompressed API and SSR responses directly via res.writeHead/res.end
- * without entering Express middleware, while delegating all dynamic, uncached,
- * static, and non-GET/HEAD requests to the Express app.
+ * Creates a raw Node HTTP fast-path dispatcher for warm cached GET and HEAD routes:
+ * - SSR HTML: `/`, `/shop`, `/product/:slug`
+ * - JSON API: `/api/products` (no query string), `/api/products/:slug`, `/api/config`, `/api/testimonials`
+ *
+ * Returns `true` when the response was handled directly, or `false` to delegate to Express.
  */
 export function createFastPathDispatcher({
-  app,
   ssrCache,
-  getDefaultProducts,
-  getProductDetail,
-  getConfig,
-  getTestimonials,
-  sendApiResponse,
-  sendHtmlResponse,
+  getCachedProductsResponse,
+  getCachedProductDetailResponse,
+  getCachedConfigResponse,
+  getCachedTestimonialsResponse,
 }) {
-  return function fastPathHandler(req, res) {
+  return function dispatchFastPath(req, res) {
     const method = req.method;
     if (method !== 'GET' && method !== 'HEAD') {
-      app(req, res);
-      return;
+      return false;
     }
 
-    const url = req.url || '/';
+    const url = req.url;
+    if (!url || url.charCodeAt(0) !== 47) {
+      // Must start with '/'
+      return false;
+    }
 
-    // Zero-allocation exact matches for the hottest routes
+    // Fast path for exact matches on the hottest routes
     if (url === '/') {
       const entry = ssrCache.getCoreSync('/');
-      if (entry) {
-        sendHtmlResponse(req, res, entry);
-        return;
-      }
-      app(req, res);
-      return;
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
     }
 
     if (url === '/api/products') {
-      sendApiResponse(req, res, getDefaultProducts());
-      return;
+      sendCachedResponse(req, res, getCachedProductsResponse());
+      return true;
     }
 
     if (url === '/shop') {
       const entry = ssrCache.getCoreSync('/shop');
-      if (entry) {
-        sendHtmlResponse(req, res, entry);
-        return;
-      }
-      app(req, res);
-      return;
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
     }
 
     if (url === '/api/config') {
-      sendApiResponse(req, res, getConfig());
-      return;
+      sendCachedResponse(req, res, getCachedConfigResponse());
+      return true;
     }
 
     if (url === '/api/testimonials') {
-      sendApiResponse(req, res, getTestimonials());
-      return;
+      sendCachedResponse(req, res, getCachedTestimonialsResponse());
+      return true;
     }
 
     const qIndex = url.indexOf('?');
-    const hasQuery = qIndex !== -1;
-    const rawPath = hasQuery ? url.slice(0, qIndex) : url;
+    const pathname = qIndex === -1 ? url : url.slice(0, qIndex);
 
-    // Strip at most one trailing slash (matching Express non-strict routing).
-    // Paths ending with '//' fall back to Express.
-    let pathname = rawPath;
-    if (pathname.length > 1 && pathname.charCodeAt(pathname.length - 1) === 47) {
-      if (pathname.charCodeAt(pathname.length - 2) === 47) {
-        app(req, res);
-        return;
-      }
-      pathname = pathname.slice(0, -1);
-    }
-
-    // Fast-path API routes: /api/products (no query), /api/products/:slug, /api/config, /api/testimonials
+    // Check API routes first when URL starts with '/api/'
     if (pathname.startsWith('/api/')) {
-      if (pathname === '/api/products') {
-        if (!hasQuery) {
-          sendApiResponse(req, res, getDefaultProducts());
-          return;
-        }
-        app(req, res);
-        return;
+      // Delegate any query-parameterized API requests (e.g. /api/products?category=vases) to Express
+      if (qIndex !== -1) {
+        return false;
       }
 
-      if (pathname === '/api/config') {
-        sendApiResponse(req, res, getConfig());
-        return;
+      if (pathname === '/api/products' || pathname === '/api/products/') {
+        sendCachedResponse(req, res, getCachedProductsResponse());
+        return true;
       }
 
-      if (pathname === '/api/testimonials') {
-        sendApiResponse(req, res, getTestimonials());
-        return;
+      if (pathname === '/api/config' || pathname === '/api/config/') {
+        sendCachedResponse(req, res, getCachedConfigResponse());
+        return true;
+      }
+
+      if (pathname === '/api/testimonials' || pathname === '/api/testimonials/') {
+        sendCachedResponse(req, res, getCachedTestimonialsResponse());
+        return true;
       }
 
       if (pathname.startsWith('/api/products/')) {
-        const rawSlug = pathname.slice(14);
+        let rawSlug = pathname.slice(14); // '/api/products/'.length === 14
+        if (rawSlug.length > 0 && rawSlug.charCodeAt(rawSlug.length - 1) === 47) {
+          rawSlug = rawSlug.slice(0, -1);
+        }
         if (!rawSlug || rawSlug.indexOf('/') !== -1) {
-          app(req, res);
-          return;
+          return false;
         }
-        let slug = rawSlug;
-        if (rawSlug.indexOf('%') !== -1) {
-          try {
-            slug = decodeURIComponent(rawSlug);
-          } catch {
-            app(req, res);
-            return;
-          }
+        const slug = decodeSlugSafe(rawSlug);
+        if (!slug) {
+          return false;
         }
-        const cached = getProductDetail(slug);
-        if (cached) {
-          sendApiResponse(req, res, cached);
-          return;
+        const cached = getCachedProductDetailResponse(slug);
+        if (!cached) {
+          return false;
         }
+        sendCachedResponse(req, res, cached);
+        return true;
       }
 
-      app(req, res);
-      return;
+      return false;
     }
 
-    // Fast-path SSR routes: /, /shop, /product/:slug (explicitly excludes /cart, /healthz, static files)
-    if (pathname === '/' || pathname === '/shop') {
-      const entry = ssrCache.getCoreSync(pathname);
-      if (entry) {
-        sendHtmlResponse(req, res, entry);
-        return;
-      }
-      app(req, res);
-      return;
+    // SSR fast-path routes: '/', '/shop', '/product/:slug'
+    if (pathname === '/') {
+      const entry = ssrCache.getCoreSync('/');
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
+    }
+
+    if (pathname === '/shop' || pathname === '/shop/') {
+      const entry = ssrCache.getCoreSync('/shop');
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
     }
 
     if (pathname.startsWith('/product/')) {
-      const rawSlug = pathname.slice(9);
+      let rawSlug = pathname.slice(9); // '/product/'.length === 9
+      if (rawSlug.length > 0 && rawSlug.charCodeAt(rawSlug.length - 1) === 47) {
+        rawSlug = rawSlug.slice(0, -1);
+      }
       if (!rawSlug || rawSlug.indexOf('/') !== -1) {
-        app(req, res);
-        return;
+        return false;
       }
-      let lookupPath = pathname;
-      if (rawSlug.indexOf('%') !== -1) {
-        let decodedSlug;
-        try {
-          decodedSlug = decodeURIComponent(rawSlug);
-        } catch {
-          app(req, res);
-          return;
-        }
-        if (decodedSlug.indexOf('/') !== -1) {
-          app(req, res);
-          return;
-        }
-        lookupPath = `/product/${decodedSlug}`;
+      const slug = decodeSlugSafe(rawSlug);
+      if (!slug || slug.indexOf('/') !== -1) {
+        return false;
       }
-      const entry = ssrCache.getCoreSync(lookupPath);
-      if (entry) {
-        sendHtmlResponse(req, res, entry);
-        return;
-      }
+      const entry = ssrCache.getCoreSync(`/product/${slug}`);
+      if (!entry) return false;
+      sendCachedHtml(req, res, entry);
+      return true;
     }
 
-    app(req, res);
+    return false;
   };
 }

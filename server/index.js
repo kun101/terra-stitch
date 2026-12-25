@@ -6,8 +6,8 @@ import express from 'express';
 import {
   api,
   getCachedConfigResponse,
-  getCachedDefaultProductsResponse,
   getCachedProductDetailResponse,
+  getCachedProductsResponse,
   getCachedTestimonialsResponse,
   getCatalogSummary,
   getConfig,
@@ -16,8 +16,8 @@ import {
   getProductBySlug,
   getProductRelated,
   getTestimonials,
-  sendCachedResponse,
 } from './api.js';
+import { createFastPathDispatcher } from './fastPath.js';
 import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 import {
   buildDistIndex,
@@ -27,7 +27,6 @@ import {
   decodeSafeUrlPath,
   getStaticCacheControl,
 } from './compression.js';
-import { createFastPathDispatcher } from './fastPath.js';
 import { createSsrCache, sendCachedHtml } from './ssrCache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -287,6 +286,14 @@ function isIndexedStaticAsset(urlPath) {
   return distIndex.files.has(decoded);
 }
 
+function handleFavicon(req, res) {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.status(204).end();
+}
+
+app.get('/favicon.ico', handleFavicon);
+app.head('/favicon.ico', handleFavicon);
+
 app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Cache-Control', 'no-store');
@@ -365,18 +372,20 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-const fastPathHandler = createFastPathDispatcher({
-  app,
+const fastPath = createFastPathDispatcher({
   ssrCache,
-  getDefaultProducts: getCachedDefaultProductsResponse,
-  getProductDetail: getCachedProductDetailResponse,
-  getConfig: getCachedConfigResponse,
-  getTestimonials: getCachedTestimonialsResponse,
-  sendApiResponse: sendCachedResponse,
-  sendHtmlResponse: sendCachedHtml,
+  getCachedProductsResponse,
+  getCachedProductDetailResponse,
+  getCachedConfigResponse,
+  getCachedTestimonialsResponse,
 });
 
-const server = http.createServer(fastPathHandler);
+const server = http.createServer((req, res) => {
+  if (fastPath(req, res)) {
+    return;
+  }
+  app(req, res);
+});
 
 server.listen(PORT, () => {
   console.log(`[terra] Terra & Kiln listening on http://localhost:${PORT}`);
