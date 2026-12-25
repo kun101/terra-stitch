@@ -12,6 +12,7 @@ export default function Home() {
   const { config } = useConfig();
   const { catalog, ensureCatalog, initialData } = useCatalog();
   const [carouselIndex, setCarouselIndex] = useState(0);
+  const [visitedSlides, setVisitedSlides] = useState(() => new Set([0]));
   const [emailDraft, setEmailDraft] = useState('');
   const hasInitialTestimonials = Array.isArray(initialData?.testimonials);
   const [testimonials, setTestimonials] = useState(() => (hasInitialTestimonials ? initialData.testimonials : []));
@@ -90,12 +91,16 @@ export default function Home() {
 
   const goNext = () => {
     if (!slides.length) return;
-    setCarouselIndex((safeIndex + 1) % slides.length);
+    const nextIndex = (safeIndex + 1) % slides.length;
+    setCarouselIndex(nextIndex);
+    setVisitedSlides((prev) => (prev.has(nextIndex) ? prev : new Set(prev).add(nextIndex)));
   };
 
   const goPrev = () => {
     if (!slides.length) return;
-    setCarouselIndex((safeIndex - 1 + slides.length) % slides.length);
+    const nextIndex = (safeIndex - 1 + slides.length) % slides.length;
+    setCarouselIndex(nextIndex);
+    setVisitedSlides((prev) => (prev.has(nextIndex) ? prev : new Set(prev).add(nextIndex)));
   };
 
   return (
@@ -157,33 +162,38 @@ export default function Home() {
                   </div>
                 </article>
               ) : (
-                slides.map((slide) => (
-                  <article className="carousel-slide" data-testid="carousel-slide" key={slide.slug}>
-                    <div className="carousel-slide-media">
-                      <ResponsiveImage
-                        src={slide.image}
-                        alt={slide.name}
-                        width={1400}
-                        height={1400}
-                        sizes="(max-width: 640px) 92vw, 600px"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </div>
-                    <div className="carousel-copy">
-                      <p className="eyebrow">{slide.badge}</p>
-                      <h3>{slide.name}</h3>
-                      <p>{slide.shortDescription}</p>
-                      <div className="carousel-meta">
-                        <Stars rating={slide.rating} />
-                        <span>{slide.reviewCount} reviews</span>
+                slides.map((slide, index) => {
+                  const shouldLoadImage = index === safeIndex || visitedSlides.has(index);
+                  return (
+                    <article className="carousel-slide" data-testid="carousel-slide" key={slide.slug}>
+                      <div className="carousel-slide-media">
+                        {shouldLoadImage ? (
+                          <ResponsiveImage
+                            src={slide.image}
+                            alt={slide.name}
+                            width={1400}
+                            height={1400}
+                            sizes="(max-width: 640px) 92vw, 600px"
+                            loading={index === 0 ? 'lazy' : 'eager'}
+                            decoding="async"
+                          />
+                        ) : null}
                       </div>
-                      <Link className="text-link" to={`/product/${slide.slug}`}>
-                        View piece <Icon name="arrow-right" />
-                      </Link>
-                    </div>
-                  </article>
-                ))
+                      <div className="carousel-copy">
+                        <p className="eyebrow">{slide.badge}</p>
+                        <h3>{slide.name}</h3>
+                        <p>{slide.shortDescription}</p>
+                        <div className="carousel-meta">
+                          <Stars rating={slide.rating} />
+                          <span>{slide.reviewCount} reviews</span>
+                        </div>
+                        <Link className="text-link" to={`/product/${slide.slug}`}>
+                          View piece <Icon name="arrow-right" />
+                        </Link>
+                      </div>
+                    </article>
+                  );
+                })
               )}
             </div>
             <div className="carousel-dots" aria-hidden="true">
