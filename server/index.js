@@ -283,6 +283,14 @@ function isIndexedStaticAsset(urlPath) {
   return distIndex.files.has(decoded);
 }
 
+function handleFavicon(req, res) {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.status(204).end();
+}
+
+app.get('/favicon.ico', handleFavicon);
+app.head('/favicon.ico', handleFavicon);
+
 app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Cache-Control', 'no-store');
