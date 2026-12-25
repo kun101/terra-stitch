@@ -1,9 +1,10 @@
-import { useConfig } from '../context/StoreContext.jsx';
+import { useConfig, usePromo } from '../context/StoreContext.jsx';
 
 const DEFAULT_PROMO_TEXT = 'Free studio shipping over $75 · Use code TERRA10 for 10% off your first order';
 
 export default function PromoBanner() {
-  const { config, promoDismissed, dismissPromo } = useConfig();
+  const { config } = useConfig();
+  const { promoDismissed, dismissPromo } = usePromo();
 
   if (promoDismissed) return null;
 

@@ -14,6 +14,8 @@ const CATEGORY_LABELS = {
   sculptural: 'Sculptural',
 };
 
+const ROOM_THUMB_WIDTHS = [200, 320];
+
 const REVIEW_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
   month: 'long',
@@ -533,7 +535,7 @@ export default function Product() {
                   width={1600}
                   height={1200}
                   sizes="76px"
-                  widths={[200, 320]}
+                  widths={ROOM_THUMB_WIDTHS}
                   loading="lazy"
                   decoding="async"
                 />
