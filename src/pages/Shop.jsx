@@ -14,6 +14,21 @@ const CATEGORY_FILTERS = [
   { id: 'sculptural', label: 'Sculptural', testId: 'category-sculptural' },
 ];
 
+function compareFeatured(a, b) {
+  return (
+    (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
+    (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
+    a.slug.localeCompare(b.slug)
+  );
+}
+
+function isFeaturedSorted(items) {
+  for (let i = 1; i < items.length; i += 1) {
+    if (compareFeatured(items[i - 1], items[i]) > 0) return false;
+  }
+  return true;
+}
+
 export default function Shop() {
   const { config } = useConfig();
   const { catalog, status, ensureCatalog } = useCatalog();
@@ -48,12 +63,10 @@ export default function Shop() {
     if (sort === 'rating') {
       return filtered.slice().sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
     }
-    return filtered.slice().sort(
-      (a, b) =>
-        (b.featured ? 1 : 0) - (a.featured ? 1 : 0) ||
-        (a.featuredRank ?? 999) - (b.featuredRank ?? 999) ||
-        a.slug.localeCompare(b.slug),
-    );
+    if (isFeaturedSorted(filtered)) {
+      return filtered;
+    }
+    return filtered.slice().sort(compareFeatured);
   }, [rows, category, sort]);
 
   const activeLabel = CATEGORY_FILTERS.find((filter) => filter.id === category)?.label || 'All pieces';

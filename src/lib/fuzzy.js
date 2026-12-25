@@ -81,8 +81,8 @@ function getCatalogIndex(products) {
       lowerName: name.toLowerCase(),
       tags,
       haystack: `${name} ${shortDescription} ${description} ${tags.join(' ')} ${colorway}`.toLowerCase(),
-      recGrams: ngrams(`${name} ${shortDescription} ${description}`, 4),
-      descGrams: ngrams(description, 4),
+      recGrams: null,
+      descGrams: null,
       priceLabel: PRICE_FORMATTER.format(product.price),
       ratingLabel: RATING_FORMATTER.format(product.rating),
     };
@@ -128,7 +128,15 @@ export function buildRecommendationBoard(products, draft) {
   const queryGrams = ngrams(term, 3);
 
   const scored = indexed.map((entry) => {
-    const { product, lowerName, tags, recGrams, priceLabel } = entry;
+    const { product, lowerName, tags, priceLabel } = entry;
+    let { recGrams } = entry;
+    if (!recGrams) {
+      recGrams = ngrams(
+        `${product.name || ''} ${product.shortDescription || ''} ${product.description || ''}`,
+        4,
+      );
+      entry.recGrams = recGrams;
+    }
     let score = 0;
 
     score += 12 / (1 + levenshtein(term, lowerName));
@@ -148,12 +156,15 @@ export function buildRecommendationBoard(products, draft) {
 }
 
 export function searchCatalog(products, rawQuery) {
+  const term = String(rawQuery || '').toLowerCase().trim();
+  if (!term) {
+    return { rows: Array.isArray(products) ? products : [], suggestion: '' };
+  }
+
   const indexed = getCatalogIndex(products);
   if (indexed.length === 0) return { rows: [], suggestion: '' };
 
-  const term = String(rawQuery || '').toLowerCase().trim();
-  const scoringTerm = term || 'clay';
-  const queryGrams = ngrams(scoringTerm, 3);
+  const queryGrams = ngrams(term, 3);
 
   const { suggestion, corrected } = correctionFor(term);
   const searchCandidates = [term, corrected]
@@ -164,7 +175,12 @@ export function searchCatalog(products, rawQuery) {
     }));
 
   const scored = indexed.map((entry) => {
-    const { product, lowerName, haystack, descGrams } = entry;
+    const { product, lowerName, haystack } = entry;
+    let { descGrams } = entry;
+    if (!descGrams) {
+      descGrams = ngrams(product.description || '', 4);
+      entry.descGrams = descGrams;
+    }
     let score = 0;
 
     for (let c = 0; c < searchCandidates.length; c += 1) {
@@ -176,14 +192,14 @@ export function searchCatalog(products, rawQuery) {
       }
     }
 
-    score += 10 / (1 + levenshtein(scoringTerm, lowerName));
+    score += 10 / (1 + levenshtein(term, lowerName));
     score += diceCoefficient(queryGrams, descGrams) * 20;
     score += product.rating * 0.4;
 
     return { product, score };
   });
 
-  const filtered = term ? scored.filter((entry) => entry.score >= 14) : scored;
+  const filtered = scored.filter((entry) => entry.score >= 14);
   filtered.sort((a, b) => b.score - a.score || a.product.slug.localeCompare(b.product.slug));
 
   return { rows: filtered.map((entry) => entry.product), suggestion };
