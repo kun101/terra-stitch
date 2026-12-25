@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
+import { IconSprite } from './components/Icon.jsx';
 import PromoBanner from './components/PromoBanner.jsx';
 import ScrollToTop from './components/ScrollToTop.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
@@ -24,6 +25,7 @@ export default function App({ initialData = null, pages = DEFAULT_PAGES }) {
   const { Cart, Home, NotFound, Product, Shop } = pages;
   return (
     <StoreProvider initialData={initialData}>
+      <IconSprite />
       <ScrollToTop />
       <PromoBanner />
       <SiteHeader />

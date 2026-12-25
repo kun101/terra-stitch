@@ -257,6 +257,23 @@ function buildCatalogCache() {
 
   const summaryProducts = products.slice();
   const featuredSummaryProducts = summaryProducts.slice().sort(compareFeatured);
+  const homeFeatured = featuredSummaryProducts
+    .filter((product) => product.featured)
+    .sort((a, b) => (a.featuredRank ?? 99) - (b.featuredRank ?? 99))
+    .slice(0, 5);
+  const homeNewest = featuredSummaryProducts
+    .filter((product) => product.isNew)
+    .slice()
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, 8);
+  const homeSlugSet = new Set();
+  const homeSummaryProducts = [];
+  for (const product of [...homeFeatured, ...homeNewest]) {
+    if (!homeSlugSet.has(product.slug)) {
+      homeSlugSet.add(product.slug);
+      homeSummaryProducts.push(product);
+    }
+  }
   const defaultSummaryProductsResponse = buildCachedResponse({
     products: featuredSummaryProducts,
     total: featuredSummaryProducts.length,
@@ -274,6 +291,7 @@ function buildCatalogCache() {
     featuredProducts,
     summaryProducts,
     featuredSummaryProducts,
+    homeSummaryProducts,
     haystackBySlug,
     defaultProductsResponse,
     defaultSummaryProductsResponse,
@@ -309,6 +327,10 @@ export function getConfig() {
 
 export function getCatalogSummary() {
   return CATALOG.featuredSummaryProducts;
+}
+
+export function getHomeCatalogSummary() {
+  return CATALOG.homeSummaryProducts;
 }
 
 export function getHomePairs() {
