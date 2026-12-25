@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chart from 'chart.js/auto';
 import ProductCard from '../components/ProductCard.jsx';
@@ -27,6 +27,29 @@ const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en-US', {
 });
 
 const MS_PER_DAY = 86_400_000;
+const INITIAL_REVIEW_COUNT = 5;
+const REVIEW_BATCH_SIZE = 12;
+
+const ReviewItem = memo(function ReviewItem({ review }) {
+  return (
+    <article className="review-item" data-testid="review-item">
+      <header>
+        <h3 className="review-title">{review.title}</h3>
+        <Stars rating={review.rating} label={false} />
+      </header>
+      <p className="review-body">{review.body}</p>
+      <footer>
+        <strong>{review.author}</strong>
+        <span>{review.location}</span>
+        <span>{review.formattedDate}</span>
+        <span>{review.age}</span>
+        <span>{review.size}</span>
+        <span>used for {review.daysOwned} days</span>
+        <span>{review.helpful} found this helpful</span>
+      </footer>
+    </article>
+  );
+});
 
 function parseLocalDate(dateString) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ''));
@@ -84,6 +107,7 @@ export default function Product() {
   const [selectedSize, setSelectedSize] = useState('S');
   const [quantity, setQuantity] = useState(1);
   const [showAllReviews, setShowAllReviews] = useState(false);
+  const [visibleReviewCount, setVisibleReviewCount] = useState(INITIAL_REVIEW_COUNT);
   const [flash, setFlash] = useState('');
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
@@ -102,6 +126,7 @@ export default function Product() {
     setSelectedSize('S');
     setQuantity(1);
     setShowAllReviews(false);
+    setVisibleReviewCount(INITIAL_REVIEW_COUNT);
     setFlash('');
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
@@ -223,6 +248,34 @@ export default function Product() {
     });
   }, [detail?.reviews, initialData?.renderedAt]);
 
+  useEffect(() => {
+    if (!showAllReviews || visibleReviewCount >= reviewRows.length) {
+      return undefined;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    let timeoutId = 0;
+
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        setVisibleReviewCount((count) => Math.min(reviewRows.length, count + REVIEW_BATCH_SIZE));
+      }, 0);
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [showAllReviews, visibleReviewCount, reviewRows.length, slug]);
+
+  const visibleReviews = useMemo(
+    () => reviewRows.slice(0, visibleReviewCount),
+    [reviewRows, visibleReviewCount],
+  );
+
   const hasInitialRelated =
     initialData?.productSlug === slug &&
     Array.isArray(initialData?.productRelated) &&
@@ -274,7 +327,6 @@ export default function Product() {
 
   const sizeInfo = detail.sizes.find((size) => size.code === selectedSize) || detail.sizes[0];
   const unitPrice = detail.price + sizeInfo.priceDelta;
-  const visibleReviews = showAllReviews ? reviewRows : reviewRows.slice(0, 5);
   const historyPrices = (detail.priceHistory || []).map((point) => point.price);
   const lowPrice = historyPrices.length ? Math.min(...historyPrices) : detail.price;
   const highPrice = historyPrices.length ? Math.max(...historyPrices) : detail.price;
@@ -550,22 +602,7 @@ export default function Product() {
 
           <div className="review-list">
             {visibleReviews.map((review) => (
-              <article key={review.id} className="review-item" data-testid="review-item">
-                <header>
-                  <h3 className="review-title">{review.title}</h3>
-                  <Stars rating={review.rating} label={false} />
-                </header>
-                <p className="review-body">{review.body}</p>
-                <footer>
-                  <strong>{review.author}</strong>
-                  <span>{review.location}</span>
-                  <span>{review.formattedDate}</span>
-                  <span>{review.age}</span>
-                  <span>{review.size}</span>
-                  <span>used for {review.daysOwned} days</span>
-                  <span>{review.helpful} found this helpful</span>
-                </footer>
-              </article>
+              <ReviewItem key={review.id} review={review} />
             ))}
           </div>
 
