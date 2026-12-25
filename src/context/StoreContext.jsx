@@ -5,6 +5,7 @@ export const CART_STORAGE_KEY = 'store-cart';
 export const PROMO_STORAGE_KEY = 'store-promo-dismissed';
 
 const ConfigContext = createContext(null);
+const PromoContext = createContext(null);
 const CatalogContext = createContext(null);
 const CartStateContext = createContext(null);
 const CartActionsContext = createContext(null);
@@ -154,10 +155,16 @@ export function StoreProvider({ children, initialData = null }) {
   const configValue = useMemo(
     () => ({
       config,
+    }),
+    [config],
+  );
+
+  const promoValue = useMemo(
+    () => ({
       promoDismissed,
       dismissPromo,
     }),
-    [config, promoDismissed, dismissPromo],
+    [promoDismissed, dismissPromo],
   );
 
   const catalogValue = useMemo(
@@ -194,11 +201,13 @@ export function StoreProvider({ children, initialData = null }) {
 
   return (
     <ConfigContext.Provider value={configValue}>
-      <CatalogContext.Provider value={catalogValue}>
-        <CartActionsContext.Provider value={cartActionsValue}>
-          <CartStateContext.Provider value={cartStateValue}>{children}</CartStateContext.Provider>
-        </CartActionsContext.Provider>
-      </CatalogContext.Provider>
+      <PromoContext.Provider value={promoValue}>
+        <CatalogContext.Provider value={catalogValue}>
+          <CartActionsContext.Provider value={cartActionsValue}>
+            <CartStateContext.Provider value={cartStateValue}>{children}</CartStateContext.Provider>
+          </CartActionsContext.Provider>
+        </CatalogContext.Provider>
+      </PromoContext.Provider>
     </ConfigContext.Provider>
   );
 }
@@ -206,6 +215,12 @@ export function StoreProvider({ children, initialData = null }) {
 export function useConfig() {
   const value = useContext(ConfigContext);
   if (!value) throw new Error('useConfig must be used inside StoreProvider');
+  return value;
+}
+
+export function usePromo() {
+  const value = useContext(PromoContext);
+  if (!value) throw new Error('usePromo must be used inside StoreProvider');
   return value;
 }
 
@@ -236,14 +251,16 @@ export function useCart() {
 
 export function useStore() {
   const configSlice = useConfig();
+  const promoSlice = usePromo();
   const catalogSlice = useCatalog();
   const cartSlice = useCart();
   return useMemo(
     () => ({
       ...configSlice,
+      ...promoSlice,
       ...catalogSlice,
       ...cartSlice,
     }),
-    [configSlice, catalogSlice, cartSlice],
+    [configSlice, promoSlice, catalogSlice, cartSlice],
   );
 }

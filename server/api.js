@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { buildRecommendationBoard } from '../src/lib/fuzzy.js';
 import { computeRelated } from '../src/lib/similarity.js';
 import { negotiateEncoding } from './compression.js';
+import { matchesIfNoneMatch } from './ssrCache.js';
 
 const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 
@@ -201,8 +202,51 @@ function computeWeakEtag(buffer) {
 const COMPRESSION_THRESHOLD = 1024;
 const STARTUP_BROTLI_QUALITY = 6;
 const STARTUP_GZIP_LEVEL = 6;
+const PRODUCTS_GZIP_LEVEL = 9;
+const PRODUCTS_BG_BROTLI_QUALITY = 11;
 
-function buildCachedResponse(payload) {
+function buildApiHeaders(etag, rawLength, brLength, gzLength) {
+  const headers304 = Object.freeze({
+    'Cache-Control': 'public, max-age=60',
+    ETag: etag,
+    Vary: 'Accept-Encoding',
+  });
+  const headersRaw = Object.freeze({
+    'Cache-Control': 'public, max-age=60',
+    ETag: etag,
+    Vary: 'Accept-Encoding',
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': rawLength,
+  });
+  const headersBr =
+    brLength != null
+      ? Object.freeze({
+          'Cache-Control': 'public, max-age=60',
+          ETag: etag,
+          Vary: 'Accept-Encoding',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'br',
+          'Content-Length': brLength,
+        })
+      : null;
+  const headersGz =
+    gzLength != null
+      ? Object.freeze({
+          'Cache-Control': 'public, max-age=60',
+          ETag: etag,
+          Vary: 'Accept-Encoding',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Content-Length': gzLength,
+        })
+      : null;
+  return { headers304, headersRaw, headersBr, headersGz };
+}
+
+function buildCachedResponse(
+  payload,
+  { brotliQuality = STARTUP_BROTLI_QUALITY, gzipLevel = STARTUP_GZIP_LEVEL } = {},
+) {
   const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
   let br = null;
   let gz = null;
@@ -210,13 +254,20 @@ function buildCachedResponse(payload) {
     br = zlib.brotliCompressSync(buffer, {
       params: {
         [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-        [zlib.constants.BROTLI_PARAM_QUALITY]: STARTUP_BROTLI_QUALITY,
+        [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
         [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buffer.length,
       },
     });
-    gz = zlib.gzipSync(buffer, { level: STARTUP_GZIP_LEVEL });
+    gz = zlib.gzipSync(buffer, { level: gzipLevel });
   }
-  return { buffer, br, gz, etag: computeWeakEtag(buffer) };
+  const etag = computeWeakEtag(buffer);
+  const { headers304, headersRaw, headersBr, headersGz } = buildApiHeaders(
+    etag,
+    buffer.length,
+    br ? br.length : null,
+    gz ? gz.length : null,
+  );
+  return { buffer, br, gz, etag, headers304, headersRaw, headersBr, headersGz };
 }
 
 function buildCatalogCache() {
@@ -298,10 +349,13 @@ function buildCatalogCache() {
   });
 
   const featuredProducts = catalogProducts.slice().sort(compareFeatured);
-  const defaultProductsResponse = buildCachedResponse({
-    products: featuredProducts,
-    total: featuredProducts.length,
-  });
+  const defaultProductsResponse = buildCachedResponse(
+    {
+      products: featuredProducts,
+      total: featuredProducts.length,
+    },
+    { gzipLevel: PRODUCTS_GZIP_LEVEL },
+  );
 
   const configResponse = buildCachedResponse(getConfig());
   const testimonialsResponse = buildCachedResponse(getTestimonials());
@@ -326,6 +380,76 @@ function buildCatalogCache() {
 }
 
 const CATALOG = buildCatalogCache();
+
+function scheduleProductsBrotliUpgrade(catalog) {
+  const initial = catalog.defaultProductsResponse;
+  if (!initial || !initial.buffer || initial.buffer.length <= COMPRESSION_THRESHOLD) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    zlib.brotliCompress(
+      initial.buffer,
+      {
+        params: {
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+          [zlib.constants.BROTLI_PARAM_QUALITY]: PRODUCTS_BG_BROTLI_QUALITY,
+          [zlib.constants.BROTLI_PARAM_SIZE_HINT]: initial.buffer.length,
+        },
+      },
+      (err, compressed) => {
+        if (err || !compressed || compressed.length === 0) {
+          if (err) {
+            console.error('[terra] background brotli q11 compression failed for /api/products', err);
+          }
+          resolve(false);
+          return;
+        }
+        const headersBr = Object.freeze({
+          'Cache-Control': 'public, max-age=60',
+          ETag: initial.etag,
+          Vary: 'Accept-Encoding',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'br',
+          'Content-Length': compressed.length,
+        });
+        // Atomically replace the cached entry so br buffer and Content-Length header always match
+        catalog.defaultProductsResponse = Object.freeze({
+          buffer: initial.buffer,
+          br: compressed,
+          gz: initial.gz,
+          etag: initial.etag,
+          headers304: initial.headers304,
+          headersRaw: initial.headersRaw,
+          headersBr,
+          headersGz: initial.headersGz,
+        });
+        resolve(true);
+      },
+    );
+  });
+}
+
+const productsBrotliUpgradePromise = scheduleProductsBrotliUpgrade(CATALOG);
+
+export function waitForProductsBrotliUpgrade() {
+  return productsBrotliUpgradePromise;
+}
+
+export function getCachedProductsResponse() {
+  return CATALOG.defaultProductsResponse;
+}
+
+export function getCachedProductDetailResponse(slug) {
+  return CATALOG.detailResponseBySlug.get(slug) || null;
+}
+
+export function getCachedConfigResponse() {
+  return CATALOG.configResponse;
+}
+
+export function getCachedTestimonialsResponse() {
+  return CATALOG.testimonialsResponse;
+}
 
 export function getConfig() {
   return {
@@ -384,41 +508,38 @@ export function getTestimonials() {
   return { testimonials: TESTIMONIALS };
 }
 
-function sendCachedResponse(req, res, cached) {
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.setHeader('ETag', cached.etag);
-  res.vary('Accept-Encoding');
-
-  if (req.fresh) {
-    res.status(304).end();
+export function sendCachedResponse(req, res, cached) {
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, cached.etag)) {
+    res.writeHead(304, cached.headers304);
+    res.end();
     return;
   }
 
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-
   if (req.method === 'HEAD') {
-    res.setHeader('Content-Length', cached.buffer.length);
+    res.writeHead(200, cached.headersRaw);
     res.end();
     return;
   }
 
   const encoding = negotiateEncoding(req.headers['accept-encoding']);
   if (encoding === 'br' && cached.br) {
-    res.setHeader('Content-Encoding', 'br');
-    res.setHeader('Content-Length', cached.br.length);
+    res.writeHead(200, cached.headersBr);
     res.end(cached.br);
     return;
   }
   if (encoding === 'gzip' && cached.gz) {
-    res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Length', cached.gz.length);
+    res.writeHead(200, cached.headersGz);
     res.end(cached.gz);
     return;
   }
 
-  res.setHeader('Content-Length', cached.buffer.length);
+  res.writeHead(200, cached.headersRaw);
   res.end(cached.buffer);
 }
+
+const parseJson = express.json({ limit: '256kb' });
+const parseUrlencoded = express.urlencoded({ extended: false });
 
 export const api = Router();
 
@@ -479,7 +600,7 @@ api.get('/testimonials', (req, res) => {
   sendCachedResponse(req, res, CATALOG.testimonialsResponse);
 });
 
-api.post('/newsletter', (req, res) => {
+api.post('/newsletter', parseJson, parseUrlencoded, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const email = String(req.body?.email || '').trim();
   const valid = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email);
@@ -490,7 +611,7 @@ api.post('/newsletter', (req, res) => {
   res.json({ ok: true, email });
 });
 
-api.post('/collect', (req, res) => {
+api.post('/collect', parseJson, parseUrlencoded, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.status(204).end();
 });
