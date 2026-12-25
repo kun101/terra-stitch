@@ -98,9 +98,9 @@ function buildRouteContext(pathname) {
       },
       lcpImage: product
         ? {
-            src: product.image,
+            src: config.collectionImage || '/images/collection-header.png',
             width: 1400,
-            sizes: '(max-width: 980px) 92vw, 560px',
+            sizes: '(max-width: 1180px) 100vw, 1140px',
           }
         : null,
     };

@@ -52,11 +52,14 @@ test.describe('precompression and tiered caching', () => {
     expect(fs.existsSync(`${htmlFile}.gz`)).toBeTruthy();
 
     const jsAsset = findFirstAsset('.js');
-    const cssAsset = findFirstAsset('.css');
     expect(fs.existsSync(path.join(DIST, `${jsAsset}.br`))).toBeTruthy();
     expect(fs.existsSync(path.join(DIST, `${jsAsset}.gz`))).toBeTruthy();
-    expect(fs.existsSync(path.join(DIST, `${cssAsset}.br`))).toBeTruthy();
-    expect(fs.existsSync(path.join(DIST, `${cssAsset}.gz`))).toBeTruthy();
+
+    const cssAssets = fs.readdirSync(path.join(DIST, 'assets')).filter((name) => name.endsWith('.css'));
+    for (const cssFile of cssAssets) {
+      expect(fs.existsSync(path.join(DIST, 'assets', `${cssFile}.br`))).toBeTruthy();
+      expect(fs.existsSync(path.join(DIST, 'assets', `${cssFile}.gz`))).toBeTruthy();
+    }
 
     for (const font of ['Inter-Regular.ttf', 'Lora-Bold.ttf']) {
       expect(fs.existsSync(path.join(DIST, 'fonts', `${font}.br`))).toBeTruthy();

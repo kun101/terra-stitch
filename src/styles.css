@@ -3,7 +3,18 @@
   src: url("/fonts/Inter-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
-  font-display: swap;
+  font-display: fallback;
+}
+
+@font-face {
+  font-family: "Kiln Sans Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+  font-weight: 100 900;
+  font-style: normal;
+  size-adjust: 103.5%;
+  ascent-override: 93.6%;
+  descent-override: 23.3%;
+  line-gap-override: 0%;
 }
 
 @font-face {
@@ -11,7 +22,18 @@
   src: url("/fonts/Lora-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
-  font-display: swap;
+  font-display: fallback;
+}
+
+@font-face {
+  font-family: "Kiln Serif Fallback";
+  src: local("Times New Roman Bold"), local("Liberation Serif Bold"), local("Georgia Bold"), local("DejaVu Serif Bold");
+  font-weight: 100 900;
+  font-style: normal;
+  size-adjust: 111.49%;
+  ascent-override: 90.23%;
+  descent-override: 24.58%;
+  line-gap-override: 0%;
 }
 
 :root {
@@ -41,7 +63,7 @@ body {
   margin: 0;
   background: #f8f4ec;
   color: var(--ink);
-  font-family: "Kiln Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Kiln Sans", "Kiln Sans Fallback", -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.62;
   -webkit-font-smoothing: antialiased;
@@ -53,7 +75,7 @@ h1,
 h2,
 h3,
 h4 {
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -388,7 +410,7 @@ button:focus:not(:focus-visible) {
 
 .brand-type strong {
   display: block;
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 21px;
   line-height: 1.05;
 }
@@ -775,7 +797,7 @@ button:focus:not(:focus-visible) {
   gap: 20px;
   padding: 16px 4px;
   border-bottom: 1px solid #d4d8c8;
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 19px;
 }
 
@@ -784,7 +806,7 @@ button:focus:not(:focus-visible) {
 }
 
 .pairing-price {
-  font-family: "Kiln Sans", sans-serif;
+  font-family: "Kiln Sans", "Kiln Sans Fallback", sans-serif;
   font-size: 13px;
   color: var(--muted);
 }
@@ -819,7 +841,7 @@ button:focus:not(:focus-visible) {
 
 .testimonials blockquote {
   margin: 0 0 22px;
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 16.5px;
   line-height: 1.5;
   color: var(--ink-soft);
@@ -997,7 +1019,7 @@ button:focus:not(:focus-visible) {
 }
 
 .studio-note-title {
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 38px;
   line-height: 1.12;
   letter-spacing: -0.015em;
@@ -1281,7 +1303,7 @@ button:focus:not(:focus-visible) {
 }
 
 .product-price {
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 27px;
   margin: 0 0 6px;
 }
@@ -1488,7 +1510,7 @@ button:focus:not(:focus-visible) {
 }
 
 .review-total {
-  font-family: "Kiln Sans", sans-serif;
+  font-family: "Kiln Sans", "Kiln Sans Fallback", sans-serif;
   font-size: 14px;
   color: var(--muted);
   font-weight: 400;
@@ -1634,7 +1656,7 @@ button:focus:not(:focus-visible) {
 }
 
 .cart-line-title {
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 20px;
   display: inline-block;
   margin-bottom: 2px;
@@ -1870,7 +1892,7 @@ button:focus:not(:focus-visible) {
 }
 
 .footer-eyebrow {
-  font-family: "Kiln Serif", Georgia, serif;
+  font-family: "Kiln Serif", "Kiln Serif Fallback", Georgia, serif;
   font-size: 21px;
   margin-bottom: 10px;
   color: #fbf5e9;
@@ -1889,7 +1911,7 @@ button:focus:not(:focus-visible) {
 }
 
 .site-footer h3 {
-  font-family: "Kiln Sans", sans-serif;
+  font-family: "Kiln Sans", "Kiln Sans Fallback", sans-serif;
   font-size: 9.5px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
