@@ -20,8 +20,9 @@ export default function Home() {
   const [newsletterMessage, setNewsletterMessage] = useState('');
 
   useEffect(() => {
+    if (catalog.length > 0) return;
     ensureCatalog();
-  }, [ensureCatalog]);
+  }, [catalog.length, ensureCatalog]);
 
   useEffect(() => {
     if (testimonials.length > 0) return undefined;

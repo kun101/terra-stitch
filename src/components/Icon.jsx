@@ -33,6 +33,26 @@ const ICONS = {
   },
 };
 
+export function IconSprite() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width="0"
+      height="0"
+      style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }}
+    >
+      <defs>
+        {Object.entries(ICONS).map(([name, icon]) => (
+          <symbol key={name} id={`icon-${name}`} viewBox={icon.viewBox}>
+            <path fill="currentColor" d={icon.d} />
+          </symbol>
+        ))}
+      </defs>
+    </svg>
+  );
+}
+
 export default function Icon({ name, className = '' }) {
   const icon = ICONS[name];
   if (!icon) return null;
@@ -43,7 +63,7 @@ export default function Icon({ name, className = '' }) {
       aria-hidden="true"
       focusable="false"
     >
-      <path fill="currentColor" d={icon.d} />
+      <use href={`#icon-${name}`} />
     </svg>
   );
 }

@@ -6,6 +6,7 @@ export default defineConfig(({ isSsrBuild }) => ({
   build: {
     outDir: isSsrBuild ? 'dist-server' : 'dist',
     copyPublicDir: !isSsrBuild,
+    manifest: !isSsrBuild,
     minify: true,
     cssMinify: true,
     sourcemap: false,

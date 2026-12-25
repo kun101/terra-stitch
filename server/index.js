@@ -6,6 +6,7 @@ import {
   api,
   getCatalogSummary,
   getConfig,
+  getHomeCatalogSummary,
   getHomePairs,
   getProductBySlug,
   getProductRelated,
@@ -57,9 +58,11 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
 
   if (pathname === '/' || pathname === '') {
     return {
+      routeEntry: 'src/pages/Home.jsx',
       initialData: {
         config,
-        catalog: getCatalogSummary(),
+        catalog: getHomeCatalogSummary(),
+        catalogComplete: false,
         testimonials: getTestimonials().testimonials,
         homePairs: getHomePairs(),
         renderedAt,
@@ -72,11 +75,13 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
     };
   }
 
-  if (pathname === '/shop') {
+  if (pathname === '/shop' || pathname === '/shop/') {
     return {
+      routeEntry: 'src/pages/Shop.jsx',
       initialData: {
         config,
         catalog: getCatalogSummary(),
+        catalogComplete: true,
         renderedAt,
       },
       lcpImage: {
@@ -97,6 +102,7 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
     }
     const product = getProductBySlug(slug);
     return {
+      routeEntry: 'src/pages/Product.jsx',
       initialData: {
         config,
         productSlug: slug,
@@ -114,7 +120,19 @@ function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0,
     };
   }
 
+  if (pathname === '/cart' || pathname === '/cart/') {
+    return {
+      routeEntry: 'src/pages/Cart.jsx',
+      initialData: {
+        config,
+        renderedAt,
+      },
+      lcpImage: null,
+    };
+  }
+
   return {
+    routeEntry: 'src/pages/NotFound.jsx',
     initialData: {
       config,
       renderedAt,
@@ -147,6 +165,62 @@ function getHtmlTemplate() {
   if (!fs.existsSync(indexFile)) return null;
   cachedTemplate = fs.readFileSync(indexFile, 'utf8');
   return cachedTemplate;
+}
+
+let cachedManifest = undefined;
+const routeModulePreloadCache = new Map();
+
+function getClientManifest() {
+  if (cachedManifest !== undefined) return cachedManifest;
+  const manifestFile = path.join(DIST, '.vite', 'manifest.json');
+  if (!fs.existsSync(manifestFile)) {
+    cachedManifest = null;
+    return cachedManifest;
+  }
+  try {
+    cachedManifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  } catch (err) {
+    console.error('[terra] failed to read Vite manifest', err);
+    cachedManifest = null;
+  }
+  return cachedManifest;
+}
+
+function buildRouteModulePreloadTags(routeEntry) {
+  if (!routeEntry) return '';
+  if (routeModulePreloadCache.has(routeEntry)) {
+    return routeModulePreloadCache.get(routeEntry);
+  }
+  const manifest = getClientManifest();
+  if (!manifest || !manifest[routeEntry]) {
+    return '';
+  }
+
+  const visited = new Set();
+  const files = [];
+
+  function collect(key) {
+    if (!key || visited.has(key)) return;
+    visited.add(key);
+    const chunk = manifest[key];
+    if (!chunk) return;
+    if (chunk.file && !chunk.isEntry) {
+      files.push(chunk.file);
+    }
+    if (Array.isArray(chunk.imports)) {
+      for (const importedKey of chunk.imports) {
+        collect(importedKey);
+      }
+    }
+  }
+
+  collect(routeEntry);
+
+  const tags = files
+    .map((file) => `<link rel="modulepreload" href="/${escapeAttr(file.replace(/^\/+/, ''))}" />`)
+    .join('\n    ');
+  routeModulePreloadCache.set(routeEntry, tags);
+  return tags;
 }
 
 const app = express();
@@ -186,13 +260,15 @@ const ssrCache = createSsrCache({
     const render = await loadSsrRenderer();
     if (!render) return null;
 
-    const { initialData, lcpImage } = buildRouteContext(canonicalPath, utcDate);
+    const { routeEntry, initialData, lcpImage } = buildRouteContext(canonicalPath, utcDate);
     const appHtml = await render(canonicalPath, initialData);
-    const headHint = buildLcpPreloadTag(lcpImage);
+    const headHints = [buildLcpPreloadTag(lcpImage), buildRouteModulePreloadTags(routeEntry)]
+      .filter(Boolean)
+      .join('\n    ');
     const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
 
     return template
-      .replace('<!--ssr-head-->', headHint)
+      .replace('<!--ssr-head-->', headHints)
       .replace('<!--ssr-html-->', appHtml)
       .replace('<!--ssr-data-->', bootstrapScript);
   },

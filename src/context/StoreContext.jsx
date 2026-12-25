@@ -30,9 +30,11 @@ function readStoredPromoDismissed() {
 
 export function StoreProvider({ children, initialData = null }) {
   const hasInitialCatalog = Array.isArray(initialData?.catalog);
+  const isInitialCatalogComplete = hasInitialCatalog && initialData?.catalogComplete !== false;
 
   const [config, setConfig] = useState(() => initialData?.config || null);
   const [catalog, setCatalog] = useState(() => (hasInitialCatalog ? initialData.catalog : []));
+  const [catalogComplete, setCatalogComplete] = useState(() => isInitialCatalogComplete);
   const [status, setStatus] = useState(() => (hasInitialCatalog ? 'ready' : 'idle'));
   const [error, setError] = useState(null);
   const [cart, setCart] = useState([]);
@@ -40,7 +42,7 @@ export function StoreProvider({ children, initialData = null }) {
   const [promoDismissed, setPromoDismissed] = useState(false);
 
   const mountedRef = useRef(true);
-  const catalogLoadedRef = useRef(hasInitialCatalog);
+  const catalogCompleteRef = useRef(isInitialCatalogComplete);
   const catalogPromiseRef = useRef(null);
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export function StoreProvider({ children, initialData = null }) {
   }, [cart, cartLoaded]);
 
   const ensureCatalog = useCallback(() => {
-    if (catalogLoadedRef.current) {
+    if (catalogCompleteRef.current) {
       return Promise.resolve();
     }
     if (catalogPromiseRef.current) {
@@ -96,10 +98,11 @@ export function StoreProvider({ children, initialData = null }) {
 
     const request = apiGet('/api/products?summary=1')
       .then((productsPayload) => {
-        catalogLoadedRef.current = true;
+        catalogCompleteRef.current = true;
         catalogPromiseRef.current = null;
         if (!mountedRef.current) return;
         setCatalog(productsPayload.products || []);
+        setCatalogComplete(true);
         setStatus('ready');
       })
       .catch((loadError) => {
@@ -159,12 +162,13 @@ export function StoreProvider({ children, initialData = null }) {
   const catalogValue = useMemo(
     () => ({
       catalog,
+      catalogComplete,
       status,
       error,
       ensureCatalog,
       initialData,
     }),
-    [catalog, status, error, ensureCatalog, initialData],
+    [catalog, catalogComplete, status, error, ensureCatalog, initialData],
   );
 
   const cartValue = useMemo(() => {
