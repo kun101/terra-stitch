@@ -13,11 +13,14 @@ import {
 } from './api.js';
 import { buildSrcSet, getResponsiveWidths, isOptimizableImage } from '../src/lib/responsiveImage.js';
 import {
+  buildDistIndex,
   COMPRESSIBLE_EXTENSIONS,
   createCompressionMiddleware,
   createPrecompressedStaticMiddleware,
+  decodeSafeUrlPath,
   getStaticCacheControl,
 } from './compression.js';
+import { createSsrCache, sendCachedHtml } from './ssrCache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -48,9 +51,9 @@ function buildLcpPreloadTag(lcpImage) {
   return `<link rel="preload" href="${escapeAttr(lcpImage.src)}" as="image" fetchpriority="high" />`;
 }
 
-function buildRouteContext(pathname) {
+function buildRouteContext(pathname, utcDate = new Date().toISOString().slice(0, 10)) {
   const config = getConfig();
-  const renderedAt = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const renderedAt = `${utcDate}T00:00:00.000Z`;
 
   if (pathname === '/' || pathname === '') {
     return {
@@ -86,7 +89,12 @@ function buildRouteContext(pathname) {
 
   const productMatch = pathname.match(/^\/product\/([^/]+)\/?$/);
   if (productMatch) {
-    const slug = decodeURIComponent(productMatch[1]);
+    let slug = productMatch[1];
+    try {
+      slug = decodeURIComponent(productMatch[1]);
+    } catch {
+      // Keep raw segment if malformed percent-encoding
+    }
     const product = getProductBySlug(slug);
     return {
       initialData: {
@@ -160,7 +168,83 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) {
   console.warn('[terra] dist/index.html not found. Run `npm run build` before starting the production server.');
 }
 
-const precompressedStatic = createPrecompressedStaticMiddleware(DIST);
+const CORE_SSR_ROUTES = [
+  '/',
+  '/shop',
+  '/cart',
+  ...getCatalogSummary().map((product) => `/product/${product.slug}`),
+];
+const CORE_SSR_ROUTE_SET = new Set(CORE_SSR_ROUTES);
+
+const ssrCache = createSsrCache({
+  isCoreRoute: (canonicalPath) => CORE_SSR_ROUTE_SET.has(canonicalPath),
+  maxUnknownEntries: 64,
+  async renderHtml(canonicalPath, utcDate) {
+    const template = getHtmlTemplate();
+    if (!template) return null;
+
+    const render = await loadSsrRenderer();
+    if (!render) return null;
+
+    const { initialData, lcpImage } = buildRouteContext(canonicalPath, utcDate);
+    const appHtml = await render(canonicalPath, initialData);
+    const headHint = buildLcpPreloadTag(lcpImage);
+    const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
+
+    return template
+      .replace('<!--ssr-head-->', headHint)
+      .replace('<!--ssr-html-->', appHtml)
+      .replace('<!--ssr-data-->', bootstrapScript);
+  },
+});
+
+const distIndex = buildDistIndex(DIST);
+
+function isIndexedStaticAsset(urlPath) {
+  if (urlPath === '/') return false;
+  const decoded = decodeSafeUrlPath(urlPath);
+  if (!decoded) return false;
+  return distIndex.files.has(decoded);
+}
+
+app.use(async (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  if (req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+  if (isIndexedStaticAsset(req.path)) {
+    next();
+    return;
+  }
+
+  const template = getHtmlTemplate();
+  if (!template) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).type('text/plain').send('Build output not found. Run `npm run build` first.');
+    return;
+  }
+
+  try {
+    const entry = await ssrCache.getOrRender(req.path);
+    if (!entry) {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.status(200).type('text/html; charset=utf-8').send(template);
+      return;
+    }
+    sendCachedHtml(req, res, entry);
+  } catch (err) {
+    console.error('[terra] SSR render failed, falling back to SPA shell', err);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.status(200).type('text/html; charset=utf-8').send(template);
+  }
+});
+
+const precompressedStatic = createPrecompressedStaticMiddleware(DIST, distIndex);
 app.use((req, res, next) => {
   if (req.path === '/' || req.path === '/index.html') {
     next();
@@ -186,49 +270,6 @@ app.use(
   }),
 );
 
-app.use(async (req, res, next) => {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.setHeader('Cache-Control', 'no-store');
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
-  if (req.path.startsWith('/api/')) {
-    next();
-    return;
-  }
-  const template = getHtmlTemplate();
-  if (!template) {
-    res.setHeader('Cache-Control', 'no-store');
-    res.status(503).type('text/plain').send('Build output not found. Run `npm run build` first.');
-    return;
-  }
-
-  res.setHeader('Cache-Control', 'no-cache');
-
-  try {
-    const render = await loadSsrRenderer();
-    if (!render) {
-      res.status(200).type('text/html; charset=utf-8').send(template);
-      return;
-    }
-
-    const { initialData, lcpImage } = buildRouteContext(req.path);
-    const appHtml = await render(req.originalUrl, initialData);
-    const headHint = buildLcpPreloadTag(lcpImage);
-    const bootstrapScript = `<script>window.__INITIAL_DATA__=${serializeBootstrapData(initialData)};</script>`;
-
-    const html = template
-      .replace('<!--ssr-head-->', headHint)
-      .replace('<!--ssr-html-->', appHtml)
-      .replace('<!--ssr-data-->', bootstrapScript);
-
-    res.status(200).type('text/html; charset=utf-8').send(html);
-  } catch (err) {
-    console.error('[terra] SSR render failed, falling back to SPA shell', err);
-    res.status(200).type('text/html; charset=utf-8').send(template);
-  }
-});
-
 app.use('/api', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.status(404).json({ error: 'Not found' });
@@ -246,4 +287,8 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`[terra] Terra & Kiln listening on http://localhost:${PORT}`);
+  // Pre-warm core SSR routes asynchronously without blocking startup
+  ssrCache.warmRoutes(CORE_SSR_ROUTES).catch((err) => {
+    console.error('[terra] SSR cache warm-up failed', err);
+  });
 });
