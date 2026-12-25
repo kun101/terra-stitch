@@ -128,7 +128,6 @@ function FeaturedCarousel({ slides }) {
 function PairingSection({ catalog, initialPairs }) {
   const { emailDraft } = useNewsletterDraft();
   const deferredEmailDraft = useDeferredValue(emailDraft);
-
   const useInitialPairs =
     !deferredEmailDraft.trim() && Array.isArray(initialPairs) && initialPairs.length > 0;
   const pairs = useMemo(
@@ -274,7 +273,6 @@ export default function Home() {
 
   useEffect(() => {
     if (catalog.length === 0 || typeof window === 'undefined') return undefined;
-
     if (typeof window.requestIdleCallback === 'function') {
       const idleId = window.requestIdleCallback(() => {
         warmCatalogIndex(catalog);

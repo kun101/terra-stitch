@@ -12,17 +12,17 @@ const ROOT = path.resolve(__dirname, '../..');
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
     });
   });
 }
 
-function httpRequest(port, reqPath, { method = 'GET', headers = {} } = {}) {
+function rawRequest(port, reqPath, { method = 'GET', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: reqPath, method, headers }, (res) => {
       const chunks = [];
@@ -40,69 +40,79 @@ function httpRequest(port, reqPath, { method = 'GET', headers = {} } = {}) {
   });
 }
 
-async function waitForHealthz(port, timeoutMs = 15_000) {
+async function waitForServer(port, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await httpRequest(port, '/healthz');
+      const res = await rawRequest(port, '/healthz');
       if (res.status === 200) return;
     } catch {
-      // Server not listening yet
+      // Server not ready yet
     }
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`Timed out waiting for server on port ${port}`);
+  throw new Error(`Server did not become ready on port ${port} within ${timeoutMs}ms`);
 }
 
-test('index.html defines an inline SVG favicon data URI under 200 bytes', () => {
+test('index.html defines a compact inline SVG data URI favicon under 200 bytes', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const linkMatch = html.match(/<link\b[^>]*rel=["']icon["'][^>]*>/i);
-  assert.ok(linkMatch, 'Expected <link rel="icon"> in index.html');
+  const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
+  assert.ok(headMatch, 'Expected <head> section in index.html');
 
-  const tag = linkMatch[0];
-  assert.match(tag, /type=["']image\/svg\+xml["']/i, 'Expected type="image/svg+xml"');
+  const iconLinkMatch = headMatch[1].match(/<link\b[^>]*rel=["']icon["'][^>]*>/i);
+  assert.ok(iconLinkMatch, 'Expected <link rel="icon"> inside <head>');
+
+  const tag = iconLinkMatch[0];
+  assert.match(tag, /type=["']image\/svg\+xml["']/i, 'Expected SVG icon MIME type');
 
   const hrefMatch = tag.match(/href=["'](data:image\/svg\+xml,[^"']+)["']/i);
-  assert.ok(hrefMatch, 'Expected inline data:image/svg+xml href');
+  assert.ok(hrefMatch, 'Expected inline data:image/svg+xml URI in href');
 
-  const dataUri = hrefMatch[1];
+  const byteLength = Buffer.byteLength(hrefMatch[1], 'utf8');
   assert.ok(
-    Buffer.byteLength(dataUri, 'utf8') < 200,
-    `Expected SVG data URI under 200 bytes, got ${Buffer.byteLength(dataUri, 'utf8')}`,
+    byteLength < 200,
+    `Expected inline SVG data URI under 200 bytes (got ${byteLength})`,
   );
 });
 
-test('server handles GET, HEAD, and non-GET/HEAD requests to /favicon.ico', async (t) => {
+test('/favicon.ico returns immutable 204 No Content for GET/HEAD and 405 for other methods', async () => {
   const port = await getFreePort();
   const child = spawn(process.execPath, [path.join(ROOT, 'server/index.js')], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port) },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  t.after(() => {
-    if (!child.killed) {
-      child.kill('SIGTERM');
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString('utf8');
+  });
+
+  try {
+    await waitForServer(port);
+
+    for (const method of ['GET', 'HEAD']) {
+      const res = await rawRequest(port, '/favicon.ico', {
+        method,
+        headers: { 'Accept-Encoding': 'br, gzip' },
+      });
+      assert.equal(res.status, 204, `Expected 204 for ${method} /favicon.ico (stderr: ${stderr})`);
+      assert.equal(res.headers['cache-control'], 'public, max-age=31536000, immutable');
+      assert.equal(res.headers['content-encoding'], undefined);
+      assert.equal(res.body.length, 0, `Expected empty body for ${method} /favicon.ico`);
     }
-  });
 
-  await waitForHealthz(port);
-
-  for (const method of ['GET', 'HEAD']) {
-    const res = await httpRequest(port, '/favicon.ico', {
-      method,
-      headers: { 'Accept-Encoding': 'br, gzip' },
+    const postRes = await rawRequest(port, '/favicon.ico', {
+      method: 'POST',
     });
-    assert.equal(res.status, 204, `Expected 204 for ${method} /favicon.ico`);
-    assert.equal(
-      res.headers['cache-control'],
-      'public, max-age=31536000, immutable',
-      `Expected immutable Cache-Control for ${method} /favicon.ico`,
-    );
-    assert.equal(res.body.length, 0, `Expected empty body for ${method} /favicon.ico`);
+    assert.equal(postRes.status, 405, 'Expected 405 for POST /favicon.ico');
+    assert.equal(postRes.headers['cache-control'], 'no-store');
+    assert.deepEqual(JSON.parse(postRes.body.toString('utf8')), { error: 'Method not allowed' });
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      child.once('exit', resolve);
+      setTimeout(resolve, 2000);
+    });
   }
-
-  const postRes = await httpRequest(port, '/favicon.ico', { method: 'POST' });
-  assert.equal(postRes.status, 405, 'Expected 405 for POST /favicon.ico');
-  assert.equal(postRes.headers['cache-control'], 'no-store');
 });

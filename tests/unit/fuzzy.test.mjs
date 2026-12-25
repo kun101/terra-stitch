@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildRecommendationBoard, correctionFor, searchCatalog } from '../../src/lib/fuzzy.js';
+import { buildRecommendationBoard, correctionFor, searchCatalog, warmCatalogIndex } from '../../src/lib/fuzzy.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const productsData = JSON.parse(fs.readFileSync(path.join(ROOT, 'server', 'data', 'products.json'), 'utf8'));
@@ -47,7 +47,6 @@ test('searchCatalog returns catalog directly for empty query and strict subset f
   const whitespace = searchCatalog(catalog, '   ');
   assert.equal(whitespace.rows, catalog);
   assert.equal(whitespace.suggestion, '');
-
   assert.deepEqual(searchCatalog(null, ''), { rows: [], suggestion: '' });
 
   const terracotta = searchCatalog(catalog, 'terracotta');
@@ -69,4 +68,16 @@ test('correctionFor and searchCatalog suggest vase for typo vaze', () => {
 
   assert.deepEqual(correctionFor('va'), { suggestion: '', corrected: '' });
   assert.deepEqual(correctionFor('vase'), { suggestion: '', corrected: '' });
+});
+
+test('warmCatalogIndex safely warms index and vocabulary for subsequent lookups', () => {
+  warmCatalogIndex([]);
+  warmCatalogIndex(null);
+
+  const freshCatalog = catalog.map((item) => ({ ...item }));
+  warmCatalogIndex(freshCatalog);
+
+  const board = buildRecommendationBoard(freshCatalog, 'kiln');
+  assert.equal(board.pairs.length, 4);
+  assert.equal(correctionFor('vaze').corrected, 'vase');
 });
