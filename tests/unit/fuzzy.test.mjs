@@ -47,7 +47,6 @@ test('searchCatalog returns catalog directly for empty query and strict subset f
   const whitespace = searchCatalog(catalog, '   ');
   assert.equal(whitespace.rows, catalog);
   assert.equal(whitespace.suggestion, '');
-
   assert.deepEqual(searchCatalog(null, ''), { rows: [], suggestion: '' });
 
   const terracotta = searchCatalog(catalog, 'terracotta');
