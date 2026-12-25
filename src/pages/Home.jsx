@@ -7,6 +7,7 @@ import Stars from '../components/Stars.jsx';
 import { useCatalog, useConfig } from '../context/StoreContext.jsx';
 import { apiGet, apiPost } from '../lib/api.js';
 import { buildRecommendationBoard } from '../lib/fuzzy.js';
+import '../styles/home.css';
 
 export default function Home() {
   const { config } = useConfig();
@@ -20,9 +21,14 @@ export default function Home() {
   const [newsletterMessage, setNewsletterMessage] = useState('');
 
   useEffect(() => {
-    if (catalog.length > 0) return;
-    ensureCatalog();
-  }, [catalog.length, ensureCatalog]);
+    if (catalog.length === 0) {
+      ensureCatalog();
+      return;
+    }
+    if (!catalog.some((product) => product.edition)) {
+      ensureCatalog({ force: true });
+    }
+  }, [catalog, ensureCatalog]);
 
   useEffect(() => {
     if (testimonials.length > 0) return undefined;
@@ -206,8 +212,8 @@ export default function Home() {
 
           {activeSlide ? (
             <p className="featured-caption">
-              Now showing <strong>{activeSlide.name}</strong> — {activeSlide.categoryLabel.toLowerCase()} from batch{' '}
-              {activeSlide.edition.batch}
+              Now showing <strong>{activeSlide.name}</strong> — {activeSlide.categoryLabel.toLowerCase()}
+              {activeSlide.edition?.batch ? ` from batch ${activeSlide.edition.batch}` : ''}
             </p>
           ) : null}
         </div>

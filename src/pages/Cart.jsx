@@ -4,6 +4,7 @@ import Icon from '../components/Icon.jsx';
 import ResponsiveImage from '../components/ResponsiveImage.jsx';
 import { useCart } from '../context/StoreContext.jsx';
 import { formatPrice } from '../lib/api.js';
+import '../styles/cart.css';
 
 export default function Cart() {
   const { cart, cartSubtotal, updateQuantity, removeItem, clearCart } = useCart();

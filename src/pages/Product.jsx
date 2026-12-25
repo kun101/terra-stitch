@@ -6,6 +6,7 @@ import Stars from '../components/Stars.jsx';
 import { useCart, useCatalog } from '../context/StoreContext.jsx';
 import { apiGet, formatPrice } from '../lib/api.js';
 import { computeRelated } from '../lib/similarity.js';
+import '../styles/product.css';
 
 const CATEGORY_LABELS = {
   vases: 'Vases',
@@ -106,11 +107,22 @@ export default function Product() {
   const [selectedSize, setSelectedSize] = useState('S');
   const [quantity, setQuantity] = useState(1);
   const [showAllReviews, setShowAllReviews] = useState(false);
+  const [loadedReviews, setLoadedReviews] = useState(null);
   const [visibleReviewCount, setVisibleReviewCount] = useState(INITIAL_REVIEW_COUNT);
   const [flash, setFlash] = useState('');
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
   const chartSectionRef = useRef(null);
+  const activeSlugRef = useRef(slug);
+  const reviewsFetchRef = useRef(null);
+
+  useEffect(() => {
+    activeSlugRef.current = slug;
+    reviewsFetchRef.current = null;
+    return () => {
+      activeSlugRef.current = null;
+    };
+  }, [slug]);
 
   useEffect(() => {
     if (detail && detail.slug === slug && loadStatus === 'ready') {
@@ -126,6 +138,7 @@ export default function Product() {
     setSelectedSize('S');
     setQuantity(1);
     setShowAllReviews(false);
+    setLoadedReviews(null);
     setVisibleReviewCount(INITIAL_REVIEW_COUNT);
     setFlash('');
     if (typeof window !== 'undefined') {
@@ -205,7 +218,7 @@ export default function Product() {
   );
 
   const reviewRows = useMemo(() => {
-    const reviews = detail?.reviews;
+    const reviews = loadedReviews || detail?.reviews;
     if (!reviews?.length) return [];
     const now = initialData?.renderedAt ? new Date(initialData.renderedAt) : new Date();
     return reviews.map((review) => {
@@ -217,7 +230,7 @@ export default function Product() {
         daysOwned: computeDaysOwned(reviewDate, now),
       };
     });
-  }, [detail?.reviews, initialData?.renderedAt]);
+  }, [loadedReviews, detail?.reviews, initialData?.renderedAt]);
 
   useEffect(() => {
     if (!showAllReviews || visibleReviewCount >= reviewRows.length) {
@@ -333,7 +346,27 @@ export default function Product() {
 
   const handleShowAll = () => {
     setShowAllReviews(true);
+    const loadedCount = (loadedReviews || detail?.reviews)?.length || 0;
+    const expectedCount = detail?.reviewCount ?? loadedCount;
+    if (loadedCount >= expectedCount || reviewsFetchRef.current === slug) {
+      return;
+    }
+    reviewsFetchRef.current = slug;
+    apiGet(`/api/products/${slug}`)
+      .then((payload) => {
+        if (activeSlugRef.current !== slug) return;
+        if (Array.isArray(payload?.reviews)) {
+          setLoadedReviews(payload.reviews);
+        }
+      })
+      .catch(() => {
+        if (activeSlugRef.current !== slug) return;
+        reviewsFetchRef.current = null;
+        setShowAllReviews(false);
+      });
   };
+
+  const totalReviewCount = Math.max(detail.reviewCount ?? 0, reviewRows.length);
 
   return (
     <div className="product-page">
@@ -563,7 +596,7 @@ export default function Product() {
             <div>
               <p className="eyebrow">Studio notes from owners</p>
               <h2>
-                Reviews <span className="review-total">({reviewRows.length})</span>
+                Reviews <span className="review-total">({totalReviewCount})</span>
               </h2>
             </div>
             <div className="review-summary">
@@ -580,10 +613,10 @@ export default function Product() {
 
           {!showAllReviews ? (
             <button type="button" className="btn btn-outline" data-testid="show-all-reviews" onClick={handleShowAll}>
-              Show all {reviewRows.length} reviews
+              Show all {totalReviewCount} reviews
             </button>
           ) : (
-            <p className="reviews-expanded">Showing all {reviewRows.length} reviews for this piece.</p>
+            <p className="reviews-expanded">Showing all {totalReviewCount} reviews for this piece.</p>
           )}
         </section>
 
